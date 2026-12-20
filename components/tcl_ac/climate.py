@@ -23,8 +23,15 @@ DEPENDENCIES = ["uart"]
 AUTO_LOAD = ["sensor"]
 
 # Import from parent component
-from . import tcl_ac_ns, TclAcClimate, CONF_BEEPER, CONF_DISPLAY, CONF_VERTICAL_DIRECTION, CONF_HORIZONTAL_DIRECTION
-
+from . import (
+    tcl_ac_ns,
+    TclAcClimate,
+    CONF_BEEPER,
+    CONF_DISPLAY,
+    CONF_VERTICAL_DIRECTION,
+    CONF_HORIZONTAL_DIRECTION,
+    CONF_AUTO_LOUVER,
+)
 
 
 def _measurement(unit, device_class=None, decimals=0):
@@ -50,6 +57,36 @@ MEASUREMENTS = {
     "voltage": _measurement(UNIT_VOLT, DEVICE_CLASS_VOLTAGE),
 }
 
+# The values match the C++ enums AirflowVerticalDirection and
+# AirflowHorizontalDirection. 255 is the "swing" sentinel, which sets the swing
+# range instead of a fixed position.
+VERTICAL_DIRECTION_MAP = {
+    "max_up": 1,
+    "up": 2,
+    "center": 3,
+    "down": 4,
+    "max_down": 5,
+    "swing": 255,
+}
+HORIZONTAL_DIRECTION_MAP = {
+    "max_left": 1,
+    "left": 2,
+    "center": 3,
+    "right": 4,
+    "max_right": 5,
+    "swing": 255,
+}
+
+# Fixed louver positions, used by the auto louver rule (no swing)
+LOUVER_POSITIONS = ["max_up", "up", "center", "down", "max_down"]
+
+AUTO_LOUVER_SCHEMA = cv.Schema(
+    {
+        cv.Optional("heat_position", default="max_down"): cv.one_of(*LOUVER_POSITIONS, lower=True),
+        cv.Optional("cool_position", default="max_up"): cv.one_of(*LOUVER_POSITIONS, lower=True),
+    }
+)
+
 # Climate platform schema (ESPHome 2026+ renamed CLIMATE_SCHEMA to _CLIMATE_SCHEMA)
 _BASE_SCHEMA = getattr(climate, "CLIMATE_SCHEMA", None) or getattr(climate, "_CLIMATE_SCHEMA")
 CONFIG_SCHEMA = _BASE_SCHEMA.extend(
@@ -65,6 +102,8 @@ CONFIG_SCHEMA = _BASE_SCHEMA.extend(
         cv.Optional(CONF_HORIZONTAL_DIRECTION, default="max_right"): cv.one_of(
             "max_left", "left", "center", "right", "max_right", "swing", lower=True
         ),
+        # Points the vertical louver max down when heating and max up when cooling
+        cv.Optional(CONF_AUTO_LOUVER): cv.Any(cv.boolean, AUTO_LOUVER_SCHEMA),
     }
 ).extend(cv.COMPONENT_SCHEMA).extend(uart.UART_DEVICE_SCHEMA)
 
@@ -84,30 +123,24 @@ async def to_code(config):
     if CONF_SENSOR in config:
         sens = await cg.get_variable(config[CONF_SENSOR])
         cg.add(var.set_sensor(sens))
-    
+
     for key in MEASUREMENTS:
         if key in config:
             sens = await sensor.new_sensor(config[key])
             cg.add(getattr(var, f"set_{key}_sensor")(sens))
 
     # Vertical direction mapping
-    vertical_map = {
-        "max_up": 1,
-        "up": 2,
-        "center": 3,
-        "down": 4,
-        "max_down": 5,
-        "swing": 255,
-    }
-    cg.add(var.set_vertical_direction(vertical_map[config[CONF_VERTICAL_DIRECTION]]))
-    
+    cg.add(var.set_vertical_direction(VERTICAL_DIRECTION_MAP[config[CONF_VERTICAL_DIRECTION]]))
+
     # Horizontal direction mapping
-    horizontal_map = {
-        "max_left": 1,
-        "left": 2,
-        "center": 3,
-        "right": 4,
-        "max_right": 5,
-        "swing": 255,
-    }
-    cg.add(var.set_horizontal_direction(horizontal_map[config[CONF_HORIZONTAL_DIRECTION]]))
+    cg.add(var.set_horizontal_direction(HORIZONTAL_DIRECTION_MAP[config[CONF_HORIZONTAL_DIRECTION]]))
+
+    # Auto louver rule: max down when heating, max up when cooling
+    if CONF_AUTO_LOUVER in config:
+        auto_louver = config[CONF_AUTO_LOUVER]
+        if isinstance(auto_louver, bool):
+            cg.add(var.set_auto_louver(auto_louver))
+        else:
+            cg.add(var.set_auto_louver(True))
+            cg.add(var.set_auto_louver_heat(VERTICAL_DIRECTION_MAP[auto_louver["heat_position"]]))
+            cg.add(var.set_auto_louver_cool(VERTICAL_DIRECTION_MAP[auto_louver["cool_position"]]))

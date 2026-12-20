@@ -8,6 +8,8 @@ from esphome.components import climate, uart
 
 CODEOWNERS = ["@Kannix2005"]
 
+DOMAIN = "tcl_ac"
+
 # Component namespace
 tcl_ac_ns = cg.esphome_ns.namespace("tcl_ac")
 TclAcClimate = tcl_ac_ns.class_("TclAcClimate", climate.Climate, cg.Component, uart.UARTDevice)
@@ -17,3 +19,4 @@ CONF_BEEPER = "beeper"
 CONF_DISPLAY = "display"
 CONF_VERTICAL_DIRECTION = "vertical_direction"
 CONF_HORIZONTAL_DIRECTION = "horizontal_direction"
+CONF_AUTO_LOUVER = "auto_louver"

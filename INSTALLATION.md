@@ -184,6 +184,23 @@ climate:
     # Horizontal direction (default: "max_right")
     # Options: max_left, left, center, right, max_right, swing
     horizontal_direction: "max_right"
+
+    # Optional: point the louver max down when heating and max up when cooling
+    # auto_louver:
+    #   heat_position: max_down   # max_up, up, center, down, max_down (default: max_down)
+    #   cool_position: max_up     # max_up, up, center, down, max_down (default: max_up)
+```
+
+The louver positions can also be changed at runtime with the select platform:
+
+```yaml
+select:
+  - platform: tcl_ac
+    climate_id: my_ac        # the id of the climate entry
+    vertical_position:
+      name: "AC Louver Vertical"
+    horizontal_position:
+      name: "AC Louver Horizontal"
 ```
 
 ### Step 4: Install to Device

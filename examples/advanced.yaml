@@ -113,6 +113,14 @@ climate:
     # Options: max_left, left, center, right, max_right, swing
     # Default: max_right (most common position - 60% in analysis)
     horizontal_direction: "max_right"
+
+    # Optional: point the louver max down when heating and max up when cooling.
+    # The rule runs when the mode changes to heat or cool, also when the mode is
+    # changed at the AC with the IR remote. The vertical swing is switched off
+    # with it, so the louver really rests at the position.
+    auto_louver:
+      heat_position: max_down   # max_up, up, center, down, max_down
+      cool_position: max_up     # max_up, up, center, down, max_down
     
     # Optional external room sensor (preferred for current_temperature).
     # If it is unavailable, the AC's own indoor sensor is used.
@@ -176,27 +184,6 @@ text_sensor:
     ssid:
       name: "AC WiFi SSID"
 
-  # Louver status, read back from the AC
-  - platform: template
-    name: "AC Vertical Swing Status"
-    icon: "mdi:swap-vertical"
-    update_interval: 5s
-    lambda: |-
-      static const char *const OPTIONS[] = {"Off", "Up/Down", "Upper half", "Lower half"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_vertical_swing());
-      if (v >= 4) return {};
-      return std::string(OPTIONS[v]);
-
-  - platform: template
-    name: "AC Horizontal Swing Status"
-    icon: "mdi:swap-horizontal"
-    update_interval: 5s
-    lambda: |-
-      static const char *const OPTIONS[] = {"Off", "Left/Right", "Left side", "Center", "Right side"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_horizontal_swing());
-      if (v >= 5) return {};
-      return std::string(OPTIONS[v]);
-
 # Optional: Switches for advanced features.
 # Display and health mode are read back from the AC (IR remote changes show up),
 # so the state comes from a lambda and not from `optimistic`.
@@ -233,72 +220,20 @@ switch:
   - platform: restart
     name: "AC Controller Restart"
 
-# Optional: Select entities for louvers, read back from the AC.
-# Use `lambda` + `set_action`, not `optimistic`/`initial_option`/`on_value`.
+# Louver selects. The climate entity has no fixed airflow direction, so the
+# positions get their own entities. The state is read back from the AC, so a
+# change with the IR remote shows up here as well.
 select:
-  - platform: template
-    name: "AC Vertical Position"
-    icon: "mdi:arrow-up-down"
-    options: ["Last", "Max Up", "Up", "Center", "Down", "Max Down"]
-    lambda: |-
-      static const char *const OPTIONS[] = {"Last", "Max Up", "Up", "Center", "Down", "Max Down"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_vertical_airflow());
-      if (v >= 6) return {};
-      return std::string(OPTIONS[v]);
-    set_action:
-      - lambda: |-
-          static const char *const OPTIONS[] = {"Last", "Max Up", "Up", "Center", "Down", "Max Down"};
-          for (uint8_t i = 0; i < 6; i++)
-            if (x == OPTIONS[i])
-              id(my_ac)->set_vertical_airflow(static_cast<esphome::tcl_ac::AirflowVerticalDirection>(i));
-
-  - platform: template
-    name: "AC Horizontal Position"
-    icon: "mdi:arrow-left-right"
-    options: ["Last", "Max Left", "Left", "Center", "Right", "Max Right"]
-    lambda: |-
-      static const char *const OPTIONS[] = {"Last", "Max Left", "Left", "Center", "Right", "Max Right"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_horizontal_airflow());
-      if (v >= 6) return {};
-      return std::string(OPTIONS[v]);
-    set_action:
-      - lambda: |-
-          static const char *const OPTIONS[] = {"Last", "Max Left", "Left", "Center", "Right", "Max Right"};
-          for (uint8_t i = 0; i < 6; i++)
-            if (x == OPTIONS[i])
-              id(my_ac)->set_horizontal_airflow(static_cast<esphome::tcl_ac::AirflowHorizontalDirection>(i));
-
-  - platform: template
-    name: "AC Vertical Swing"
-    icon: "mdi:swap-vertical"
-    options: ["Off", "Up/Down", "Upper half", "Lower half"]
-    lambda: |-
-      static const char *const OPTIONS[] = {"Off", "Up/Down", "Upper half", "Lower half"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_vertical_swing());
-      if (v >= 4) return {};
-      return std::string(OPTIONS[v]);
-    set_action:
-      - lambda: |-
-          static const char *const OPTIONS[] = {"Off", "Up/Down", "Upper half", "Lower half"};
-          for (uint8_t i = 0; i < 4; i++)
-            if (x == OPTIONS[i])
-              id(my_ac)->set_vertical_swing(static_cast<esphome::tcl_ac::VerticalSwingDirection>(i));
-
-  - platform: template
-    name: "AC Horizontal Swing"
-    icon: "mdi:swap-horizontal"
-    options: ["Off", "Left/Right", "Left side", "Center", "Right side"]
-    lambda: |-
-      static const char *const OPTIONS[] = {"Off", "Left/Right", "Left side", "Center", "Right side"};
-      auto v = static_cast<uint8_t>(id(my_ac)->get_horizontal_swing());
-      if (v >= 5) return {};
-      return std::string(OPTIONS[v]);
-    set_action:
-      - lambda: |-
-          static const char *const OPTIONS[] = {"Off", "Left/Right", "Left side", "Center", "Right side"};
-          for (uint8_t i = 0; i < 5; i++)
-            if (x == OPTIONS[i])
-              id(my_ac)->set_horizontal_swing(static_cast<esphome::tcl_ac::HorizontalSwingDirection>(i));
+  - platform: tcl_ac
+    climate_id: my_ac
+    vertical_position:
+      name: "AC Vertical Position"
+    horizontal_position:
+      name: "AC Horizontal Position"
+    vertical_swing:
+      name: "AC Vertical Swing"
+    horizontal_swing:
+      name: "AC Horizontal Swing"
 
 # Optional: Status LED
 status_led:
