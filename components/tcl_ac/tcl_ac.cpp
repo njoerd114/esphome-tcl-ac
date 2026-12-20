@@ -17,7 +17,18 @@ static const uint8_t POLL_PACKET[POLL_PACKET_SIZE] = {
 };
 
 static void publish_if_changed(sensor::Sensor *s, float value) {
-  if (s != nullptr && (!s->has_state() || s->get_raw_state() != value))
+  if (s == nullptr)
+    return;
+  if (!s->has_state()) {
+    s->publish_state(value);
+    return;
+  }
+  const float previous = s->get_raw_state();
+  // NaN means "unknown". NaN != NaN, so without this a sensor that cannot be
+  // computed would be republished on every frame.
+  if (std::isnan(previous) && std::isnan(value))
+    return;
+  if (previous != value)
     s->publish_state(value);
 }
 
@@ -365,6 +376,35 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   publish_if_changed(this->fan_speed_sensor_, (float) p[29] * 10.0f);
   publish_if_changed(this->current_sensor_, (float) p[41]);
   publish_if_changed(this->voltage_sensor_, (float) p[40]);
+
+  // Airflow and sensible heat flow, if the user configured them.
+  this->last_fan_speed_ = p[29];
+  const float airflow = this->current_airflow_();
+  publish_if_changed(this->airflow_sensor_, airflow);
+
+  if (this->thermal_power_sensor_ != nullptr) {
+    // The AC does not report the outlet air temperature, so it comes from an
+    // external sensor. Without a reading, or in dry mode where the latent
+    // load dominates and air temperature cannot express it, the value is
+    // unknown rather than zero.
+    float value = NAN;
+    const bool have_supply = this->supply_temperature_sensor_ != nullptr &&
+                             this->supply_temperature_sensor_->has_state() &&
+                             !std::isnan(this->supply_temperature_sensor_->state);
+    const bool dry = (p[2] & STA_MODE_MASK) == STA_MODE_DRY;
+    if (have_supply && !dry && !std::isnan(this->current_temperature))
+      value = thermal_power(airflow, this->supply_temperature_sensor_->state, this->current_temperature);
+    publish_if_changed(this->thermal_power_sensor_, value);
+  }
+}
+
+// The volumetric flow at the fan speed the AC currently reports.
+float TclAcClimate::current_airflow_() const {
+  if (this->airflow_curve_.empty())
+    return 0.0f;
+  // payload[29] is the raw fan speed field; the curve is keyed on the value
+  // the `fan_speed` sensor shows, which is that field times ten.
+  return interpolate_airflow(this->airflow_curve_, (float) this->last_fan_speed_ * 10.0f);
 }
 
 // The 0x0A reply carries a cumulative energy counter for the outdoor unit and
