@@ -44,6 +44,7 @@ void TclAcClimate::setup() {
 
   this->rx_buffer_.reserve(RX_BUFFER_MAX);
   this->last_poll_ = millis() - POLL_INTERVAL;  // poll right away
+  this->last_energy_poll_ = millis() - ENERGY_POLL_INTERVAL;
 
   if (this->sensor_ != nullptr) {
     this->sensor_->add_on_state_callback([this](float state) {
@@ -101,6 +102,14 @@ void TclAcClimate::loop() {
   } else if (now - this->last_poll_ >= POLL_INTERVAL) {
     this->send_packet_(POLL_PACKET, POLL_PACKET_SIZE);
     this->last_poll_ = now;
+  } else if ((this->energy_sensor_ != nullptr || this->active_power_sensor_ != nullptr) &&
+             now - this->last_energy_poll_ >= ENERGY_POLL_INTERVAL) {
+    // Diagnostics query. The reply carries the energy counter; it is only
+    // asked for when one of the energy sensors is configured.
+    uint8_t req[9] = {0xBB, 0x00, 0x01, CMD_ENERGY, 0x03, 0x02, 0x00, 0x05, 0x00};
+    req[8] = this->xor_checksum_(req, 8);
+    this->send_packet_(req, sizeof(req));
+    this->last_energy_poll_ = now;
   }
 }
 
@@ -307,7 +316,9 @@ void TclAcClimate::handle_rx_byte_(uint8_t b) {
   }
   this->awaiting_response_ = false;
   if (pkt[3] == CMD_SET) this->set_in_flight_ = false;
-  if ((pkt[3] == CMD_SET || pkt[3] == CMD_POLL) && pkt[4] == STATUS_PAYLOAD_SIZE) {
+  if (pkt[3] == CMD_ENERGY && pkt[4] == ENERGY_PAYLOAD_SIZE) {
+    this->parse_energy_(pkt + 5);
+  } else if ((pkt[3] == CMD_SET || pkt[3] == CMD_POLL) && pkt[4] == STATUS_PAYLOAD_SIZE) {
     this->parse_status_(pkt + 5);
   } else {
     char hex[format_hex_pretty_size(RX_BUFFER_MAX)];
@@ -354,6 +365,57 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   publish_if_changed(this->fan_speed_sensor_, (float) p[29] * 10.0f);
   publish_if_changed(this->current_sensor_, (float) p[41]);
   publish_if_changed(this->voltage_sensor_, (float) p[40]);
+}
+
+void TclAcClimate::publish_energy_(uint64_t counter) {
+  // Never publish a value below the last one published. A decrease would be
+  // read by Home Assistant as a meter reset and restart the cost statistics.
+  if (this->energy_published_ && counter < this->last_published_energy_) return;
+  publish_if_changed(this->energy_sensor_, (float) counter * 1e-6f);
+  this->last_published_energy_ = counter;
+  this->energy_published_ = true;
+}
+
+// The 0x0A reply carries a cumulative energy counter for the outdoor unit and
+// a tick counter that advances once every 120 s. The byte layout is in
+// tcl_ac_energy.h and PROTOCOL.md.
+void TclAcClimate::parse_energy_(const uint8_t *p) {
+  EnergyReading reading{};
+  if (!decode_energy(p, &reading)) {
+    ESP_LOGW(TAG, "Invalid energy payload");
+    return;
+  }
+
+  if (!this->energy_baseline_valid_) {
+    this->energy_baseline_valid_ = true;
+    this->last_energy_ = reading;
+    this->publish_energy_(reading.counter);
+    return;
+  }
+
+  float power = 0.0f;
+  switch (energy_delta(this->last_energy_, reading, &power)) {
+    case ENERGY_DELTA_NO_NEW_TICK:
+      return;  // same tick, nothing accumulated since the last reading
+    case ENERGY_DELTA_BACKWARDS:
+      ESP_LOGW(TAG, "Energy counter went backwards, ignoring");
+      this->last_energy_ = reading;
+      return;
+    case ENERGY_DELTA_IMPLAUSIBLE:
+      // The whole-kWh bytes are unverified locally, so a jump of this size is
+      // most likely the 1 kWh rollover with the wrong byte order. Stop
+      // publishing the total rather than publish a wrong one.
+      ESP_LOGE(TAG, "Implausible energy delta, the counter total is not trustworthy");
+      this->energy_suspect_ = true;
+      this->last_energy_ = reading;
+      return;
+    case ENERGY_DELTA_OK:
+      break;
+  }
+
+  if (!this->energy_suspect_) this->publish_energy_(reading.counter);
+  publish_if_changed(this->active_power_sensor_, power);
+  this->last_energy_ = reading;
 }
 
 void TclAcClimate::update_current_temperature_() {
