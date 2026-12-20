@@ -11,11 +11,13 @@ from esphome.const import (
     DEVICE_CLASS_FREQUENCY,
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_TEMPERATURE,
+    DEVICE_CLASS_VOLUME_FLOW_RATE,
     DEVICE_CLASS_VOLTAGE,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_AMPERE,
     UNIT_CELSIUS,
+    UNIT_CUBIC_METER_PER_HOUR,
     UNIT_HERTZ,
     UNIT_KILOWATT_HOURS,
     UNIT_REVOLUTIONS_PER_MINUTE,
@@ -67,25 +69,50 @@ MEASUREMENTS = {
     # outdoor/compressor unit only; see README.md.
     "energy": _total_increasing(UNIT_KILOWATT_HOURS),
     "active_power": _measurement(UNIT_WATT, DEVICE_CLASS_POWER),
+    # From the reported fan speed and the airflow calibration curve.
+    "airflow": _measurement(UNIT_CUBIC_METER_PER_HOUR, DEVICE_CLASS_VOLUME_FLOW_RATE),
+    # Sensible heat flow of the indoor unit. Deliberately without a device
+    # class: Home Assistant's "power" means electrical power.
+    "thermal_power": _measurement(UNIT_WATT),
 }
+
+
+# The AC does not report the outlet air temperature, so the sensible heat
+# flow cannot be computed without an external sensor for it.
+def _validate_thermal_power(config):
+    if "thermal_power" in config and "supply_temperature" not in config:
+        raise cv.Invalid(
+            "'thermal_power' needs a 'supply_temperature' sensor: the AC does not "
+            "report the outlet air temperature, so it cannot be derived from the "
+            "status packet"
+        )
+    return config
 
 # Climate platform schema (ESPHome 2026+ renamed CLIMATE_SCHEMA to _CLIMATE_SCHEMA)
 _BASE_SCHEMA = getattr(climate, "CLIMATE_SCHEMA", None) or getattr(climate, "_CLIMATE_SCHEMA")
-CONFIG_SCHEMA = _BASE_SCHEMA.extend(
-    {
-        cv.GenerateID(): cv.declare_id(TclAcClimate),
-        cv.Optional(CONF_BEEPER, default=True): cv.boolean,
-        cv.Optional(CONF_DISPLAY, default=False): cv.boolean,
-        cv.Optional(CONF_SENSOR): cv.use_id(sensor.Sensor),
-        **{cv.Optional(key): schema for key, schema in MEASUREMENTS.items()},
-        cv.Optional(CONF_VERTICAL_DIRECTION, default="max_down"): cv.one_of(
-            "max_up", "up", "center", "down", "max_down", "swing", lower=True
-        ),
-        cv.Optional(CONF_HORIZONTAL_DIRECTION, default="max_right"): cv.one_of(
-            "max_left", "left", "center", "right", "max_right", "swing", lower=True
-        ),
-    }
-).extend(cv.COMPONENT_SCHEMA).extend(uart.UART_DEVICE_SCHEMA)
+CONFIG_SCHEMA = cv.All(
+    _BASE_SCHEMA.extend(
+        {
+            cv.GenerateID(): cv.declare_id(TclAcClimate),
+            cv.Optional(CONF_BEEPER, default=True): cv.boolean,
+            cv.Optional(CONF_DISPLAY, default=False): cv.boolean,
+            cv.Optional(CONF_SENSOR): cv.use_id(sensor.Sensor),
+            # The outlet air temperature. The AC does not report it, so it has
+            # to come from an external sensor.
+            cv.Optional("supply_temperature"): cv.use_id(sensor.Sensor),
+            # Airflow calibration: reported fan speed -> volumetric flow, m³/h.
+            cv.Optional("airflow_curve"): cv.Schema({cv.positive_int: cv.positive_float}),
+            **{cv.Optional(key): schema for key, schema in MEASUREMENTS.items()},
+            cv.Optional(CONF_VERTICAL_DIRECTION, default="max_down"): cv.one_of(
+                "max_up", "up", "center", "down", "max_down", "swing", lower=True
+            ),
+            cv.Optional(CONF_HORIZONTAL_DIRECTION, default="max_right"): cv.one_of(
+                "max_left", "left", "center", "right", "max_right", "swing", lower=True
+            ),
+        }
+    ).extend(cv.COMPONENT_SCHEMA).extend(uart.UART_DEVICE_SCHEMA),
+    _validate_thermal_power,
+)
 
 
 async def to_code(config):
@@ -108,6 +135,19 @@ async def to_code(config):
         if key in config:
             sens = await sensor.new_sensor(config[key])
             cg.add(getattr(var, f"set_{key}_sensor")(sens))
+
+    # The outlet air temperature sensor. The AC does not report it.
+    if "supply_temperature" in config:
+        sens = await cg.get_variable(config["supply_temperature"])
+        cg.add(var.set_supply_temperature_sensor(sens))
+
+    # The airflow calibration curve: reported fan speed -> m³/h.
+    if "airflow_curve" in config:
+        points = [
+            (float(speed), float(flow))
+            for speed, flow in config["airflow_curve"].items()
+        ]
+        cg.add(var.set_airflow_curve(points))
 
     # Vertical direction mapping
     vertical_map = {
