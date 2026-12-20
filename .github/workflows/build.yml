@@ -21,7 +21,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      
+
+      - name: Unit test the energy decoder
+        run: |
+          c++ -std=c++11 -Wall -o energy_test tests/test_energy_decode.cpp
+          ./energy_test
+
       - name: Install ESPHome
         run: |
           pip install esphome

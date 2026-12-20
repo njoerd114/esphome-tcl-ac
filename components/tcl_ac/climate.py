@@ -7,15 +7,20 @@ from esphome.const import (
     CONF_ID,
     CONF_SENSOR,
     DEVICE_CLASS_CURRENT,
+    DEVICE_CLASS_ENERGY,
     DEVICE_CLASS_FREQUENCY,
+    DEVICE_CLASS_POWER,
     DEVICE_CLASS_TEMPERATURE,
     DEVICE_CLASS_VOLTAGE,
     STATE_CLASS_MEASUREMENT,
+    STATE_CLASS_TOTAL_INCREASING,
     UNIT_AMPERE,
     UNIT_CELSIUS,
     UNIT_HERTZ,
+    UNIT_KILOWATT_HOURS,
     UNIT_REVOLUTIONS_PER_MINUTE,
     UNIT_VOLT,
+    UNIT_WATT,
 )
 
 CODEOWNERS = ["@Kannix2005"]
@@ -37,6 +42,16 @@ def _measurement(unit, device_class=None, decimals=0):
     )
 
 
+def _total_increasing(unit):
+    # A cumulative counter: it only ever goes up.
+    return sensor.sensor_schema(
+        unit_of_measurement=unit,
+        device_class=DEVICE_CLASS_ENERGY,
+        state_class=STATE_CLASS_TOTAL_INCREASING,
+        accuracy_decimals=3,
+    )
+
+
 # Optional sensors decoded from the status packet (see PROTOCOL.md)
 MEASUREMENTS = {
     "indoor_temperature": _measurement(UNIT_CELSIUS, DEVICE_CLASS_TEMPERATURE),
@@ -48,6 +63,10 @@ MEASUREMENTS = {
     "fan_speed": _measurement(UNIT_REVOLUTIONS_PER_MINUTE),
     "current": _measurement(UNIT_AMPERE, DEVICE_CLASS_CURRENT),
     "voltage": _measurement(UNIT_VOLT, DEVICE_CLASS_VOLTAGE),
+    # From the 0x0A diagnostics reply, not the status packet. Both cover the
+    # outdoor/compressor unit only; see README.md.
+    "energy": _total_increasing(UNIT_KILOWATT_HOURS),
+    "active_power": _measurement(UNIT_WATT, DEVICE_CLASS_POWER),
 }
 
 # Climate platform schema (ESPHome 2026+ renamed CLIMATE_SCHEMA to _CLIMATE_SCHEMA)

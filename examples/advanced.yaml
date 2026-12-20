@@ -139,6 +139,12 @@ climate:
       name: "Current"
     voltage:
       name: "Voltage"
+    # Energy sensors, read from the AC's 0x0A diagnostics reply. They cover
+    # the outdoor/compressor unit only; the indoor unit is not included.
+    energy:                  # cumulative kWh
+      name: "AC Energy"
+    active_power:            # outdoor unit, 2-minute average
+      name: "AC Active Power"
 
     # Callbacks for state changes (optional)
     on_state:
