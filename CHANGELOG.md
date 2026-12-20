@@ -5,6 +5,35 @@ All notable changes to the ESPHome TCL AC component will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-20
+
+### Added
+- Optional sensors `energy` (kWh, `total_increasing`) and `active_power` (W). Both come
+  from the AC's `0x0A` diagnostics reply, which carries a cumulative energy counter and
+  a tick counter that advances every 120 s. They are opt-in: the component only sends
+  the `0x0A` query when one of them is configured.
+- A host unit test for the energy decoder (`tests/test_energy_decode.cpp`), run in CI
+  against the frames recorded in `captures/`.
+
+### Changed
+- `PROTOCOL.md`: the `0x0A` section was wrong. The reply does not carry "only a counter"
+  — `payload[3]`, `payload[15]` and `payload[16]` are a BCD energy value, and the tick
+  counter is at `payload[17..18]`, not `payload[16..17]`. The byte map is now documented.
+- The 2.0.0 note "The periodic 0x09/0x0A queries were removed. Their answers carry no
+  usable data." was wrong for `0x0A`: its answer carries the only active-energy reading
+  the device produces.
+
+### Known limitations
+- `energy` and `active_power` cover the outdoor/compressor unit only. The indoor unit's
+  own draw (fan and control board) is not included, and the counter does not advance at
+  all in fan-only mode.
+- `active_power` is a 2-minute average, not an instantaneous reading.
+- The whole-kWh bytes of the counter were never non-zero in the recordings, so the
+  rollover at 1 kWh is unverified. The component rejects a jump it cannot explain
+  rather than publishing it, but the byte order should be confirmed against a meter
+  before the cumulative value is trusted for cost accounting.
+- The counter is only readable while the AC's indoor unit is powered.
+
 ## [2.0.0] - 2026-12-15
 
 Rewrite of the component. Breaking: several C++ methods were removed.

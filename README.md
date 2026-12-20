@@ -11,7 +11,7 @@ Custom ESPHome component for controlling TCL air conditioners via UART (Realtek 
 - Swing control: Vertical, Horizontal, Both
 - Presets: ECO, Boost (turbo), Sleep, Comfort
 - Health mode, display and beeper control
-- Optional sensors: temperatures, compressor frequency, fan speed, current, voltage
+- Optional sensors: temperatures, compressor frequency, fan speed, current, voltage, energy, active power
 - Settings changed with the IR remote are read back from the AC
 
 ## Hardware Requirements
@@ -166,6 +166,12 @@ climate:
       name: "Current"
     voltage:
       name: "Voltage"
+    # Optional: energy sensors from the AC's 0x0A diagnostics reply.
+    # Outdoor/compressor unit only. See "Energy Sensors" below.
+    energy:
+      name: "AC Energy"
+    active_power:
+      name: "AC Active Power"
 
 # Optional: Status LED
 status_led:
@@ -226,8 +232,36 @@ Set as keys directly under the `climate:` entry, each with a normal sensor confi
 | `fan_speed` | rpm | Raw value x10, inferred |
 | `current` | A | Whole amperes |
 | `voltage` | V | |
+| `energy` | kWh | Cumulative, `total_increasing` |
+| `active_power` | W | 2-minute average |
 
 The scaling of `outdoor_coil_temperature`, `discharge_temperature` and `fan_speed` is inferred and has not been cross-checked against a reference instrument.
+
+### Energy Sensors
+
+`energy` and `active_power` come from a different source than the rest: the AC's `0x0A`
+diagnostics reply, which carries a cumulative energy counter and a tick counter that
+advances once every 120 s. They are opt-in — the component only sends the `0x0A` query
+when one of them is configured.
+
+Read them with these caveats in mind:
+
+- **They cover the outdoor/compressor unit only.** The indoor unit's own draw (fan and
+  control board, roughly 35–45 W) is not included. While heating or cooling the
+  compressor dominates, so the total is close; at idle it is roughly half the story.
+- **`active_power` is a 2-minute average, not an instantaneous reading.** It is the
+  average over the last tick. The value is exact; only *when* that interval fell is
+  uncertain, by up to one poll interval.
+- **`energy` is a lifetime counter of the outdoor unit.** It does not advance at all in
+  fan-only mode, and it is only readable while the AC's indoor unit is powered — switch
+  the AC off at the wall and there is no reply.
+- The byte layout of the whole-kWh part is not confirmed against a reference instrument.
+  See [POWER_ANALYSIS.md](POWER_ANALYSIS.md).
+
+If you need the whole appliance, or instantaneous watts, use an external meter: an
+inline energy meter or a clamp. `current` and `voltage` come from the status packet and
+are much coarser — the current is whole amperes, so `voltage × current` reads 0 VA
+below about 0.5 A.
 
 ### Runtime Control from Lambdas
 
