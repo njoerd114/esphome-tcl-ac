@@ -41,8 +41,21 @@ The user's standby hypothesis is confirmed: whole-amp STATUS current cannot repr
 > Note: this report also corrects the local `PROTOCOL.md` description of 0x0A (see
 > [0x0A byte map](#0x0a-energy-reply-byte-map) below): the tick counter is at
 > `payload[17..18]` in the recorded frames, not `payload[16..17]`, and `payload[3]`,
-> `[15]`, `[16]` are not constant — they are the BCD energy value. `PROTOCOL.md` has not
-> been edited.
+> `[15]`, `[16]` are not constant — they are the BCD energy value. `PROTOCOL.md` has
+> since been corrected, and the component now exposes the counter — see
+> [As of this commit](#as-of-this-commit) at the top.
+
+### As of this commit
+
+This report is a snapshot of the repository at `795aa30`, before the energy sensors
+were added. Two statements below were true when it was written and are no longer:
+
+- The `0x0A` counter is now exposed by the component as the optional `energy` and
+  `active_power` sensors. See `README.md` → "Energy Sensors" and `CHANGELOG.md` 2.1.0.
+- `PROTOCOL.md`'s `0x0A` section has been corrected as described above.
+
+The analysis itself — the byte layout, the measurements, the error budget — is
+unaffected.
 
 ---
 
@@ -439,11 +452,11 @@ them — that removes the phase problem entirely at the cost of latency.
    229–234 V range.)
 8. **`payload[53]`/`payload[54]`** transient (`0x02` for ~45 s during a preset change,
    not tied to load) remains unexplained; it is definitively not a power/energy field.
-9. **Current component (v2.0.0) does not poll 0x0A** (`CHANGELOG.md` line 17 says the
-   periodic 0x09/0x0A queries were removed, and `captures` show the older capture
-   firmware sending `BB 00 01 0A 03 02 00 05 B4`, not adaaasch's `05 00 00` request).
-   Exposing active energy/power would require re-adding a 0x0A query; this was not
-   tested here beyond the capture data.
+9. **The component now polls 0x0A** (added in 2.1.0). It sends the capture-verified
+   `BB 00 01 0A 03 02 00 05 B4` request every 60 s when the `energy` or `active_power`
+   sensor is configured, and the reply is decoded in
+   `components/tcl_ac/tcl_ac_energy.h`. adaasch's `05 00 00` request variant remains
+   untested on this unit.
 
 ---
 
@@ -517,12 +530,15 @@ Local primary sources (read-only; not modified):
 - `captures/2026-12-15-B-heat-presets.jsonl` — 188 STATUS, 16 `0x0A`, 16 `0x09` frames;
   heating run used for energy/power comparisons.
 - `captures/2026-12-15-D-raw-fan-steps-verification.jsonl` — 147 STATUS frames, no `0x0A`.
-- `PROTOCOL.md` — STATUS layout (lines 150–240), `0x0A` section (lines 242–251),
-  meter cross-checks (lines 232–240), References (lines 287–290).
-- `components/tcl_ac/tcl_ac.cpp` lines 343–357 — publishes only `p[41]` current and
-  `p[40]` voltage; no power/energy sensor.
-- `components/tcl_ac/tcl_ac.h` lines 118–128 — sensor setters (no power/energy sensor).
-- `CHANGELOG.md` line 17 — "The periodic 0x09/0x0A queries were removed."
+- `PROTOCOL.md` — STATUS layout, `0x0A` section, meter cross-checks, References.
+  (Line numbers have moved since; the section headings are unchanged.)
+- `components/tcl_ac/tcl_ac_energy.h` — the 0x0A decoder and the publish tracker,
+  added in 2.1.0. It has no ESPHome dependencies and is unit tested against the
+  frames above (`tests/test_energy_decode.cpp`).
+- `components/tcl_ac/tcl_ac.cpp` — `parse_energy_` publishes the `energy` and
+  `active_power` sensors (added in 2.1.0).
+- `CHANGELOG.md` — 2.1.0 records the added sensors and corrects the 2.0.0 note that
+  the `0x0A` answers carry no usable data.
 
 External sources:
 

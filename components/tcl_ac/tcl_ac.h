@@ -166,7 +166,6 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void handle_rx_byte_(uint8_t b);
   void parse_status_(const uint8_t *payload);
   void parse_energy_(const uint8_t *payload);
-  void publish_energy_(uint64_t counter);
   void publish_measurements_(const uint8_t *payload);
   void adopt_reported_settings_(const uint8_t *payload);
   void update_current_temperature_();
@@ -214,12 +213,8 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   sensor::Sensor *energy_sensor_{nullptr};
   sensor::Sensor *active_power_sensor_{nullptr};
 
-  // Last accepted 0x0A reading and the flags that guard what may be published.
-  EnergyReading last_energy_{0, 0};
-  uint64_t last_published_energy_{0};
-  bool energy_baseline_valid_{false};
-  bool energy_published_{false};
-  bool energy_suspect_{false};
+  // Last accepted 0x0A reading and the rules that guard what may be published.
+  EnergyState energy_state_{};
 
   std::vector<uint8_t> rx_buffer_;
 };

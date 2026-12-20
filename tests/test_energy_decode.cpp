@@ -17,8 +17,12 @@
 
 using esphome::tcl_ac::decode_energy;
 using esphome::tcl_ac::energy_delta;
+using esphome::tcl_ac::energy_update;
+using esphome::tcl_ac::EnergyAction;
 using esphome::tcl_ac::EnergyDelta;
 using esphome::tcl_ac::EnergyReading;
+using esphome::tcl_ac::EnergyState;
+using esphome::tcl_ac::EnergyUpdate;
 
 namespace {
 
@@ -154,6 +158,23 @@ void test_decode_rejects_invalid_bcd() {
   }
 }
 
+// A reply that carries no data has a different marker in payload[2]. It must
+// be rejected, not decoded into a zero counter that looks like a reset.
+void test_decode_rejects_wrong_markers() {
+  {
+    std::vector<uint8_t> payload = payload_of(FIXTURES[0]);
+    payload[2] = 0x04;  // "no data" marker instead of "counters present"
+    EnergyReading reading{};
+    check(!decode_energy(payload.data(), &reading), "payload[2] == 0x04 is rejected");
+  }
+  {
+    std::vector<uint8_t> payload = payload_of(FIXTURES[0]);
+    payload[0] = 0x05;
+    EnergyReading reading{};
+    check(!decode_energy(payload.data(), &reading), "payload[0] != 0x04 is rejected");
+  }
+}
+
 // The power derived from two consecutive ticks of capture B.
 void test_delta_power_values() {
   size_t expected = 0;
@@ -239,6 +260,83 @@ void test_delta_zero_energy() {
   check(near(power, 0.0f), "zero energy delta yields 0 W");
 }
 
+// ── The publish decision ──────────────────────────────────────────────────────
+//
+// The component must never publish an energy total lower than the last one it
+// published: Home Assistant reads a decrease as a meter reset and restarts the
+// cost statistics.
+
+void test_tracker_first_reading_publishes_energy() {
+  EnergyState state{};
+  EnergyUpdate update = energy_update(&state, EnergyReading{550245, 49039});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_UPDATE, "first reading produces an update");
+  check(update.publish_energy, "first reading publishes the total");
+}
+
+void test_tracker_same_tick_publishes_nothing() {
+  EnergyState state{};
+  EnergyReading reading{550245, 49039};
+  energy_update(&state, reading);
+  EnergyUpdate update = energy_update(&state, reading);
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_NONE, "same tick produces no update");
+}
+
+void test_tracker_publishes_power_on_a_new_tick() {
+  EnergyState state{};
+  energy_update(&state, EnergyReading{550245, 49039});
+  EnergyUpdate update = energy_update(&state, EnergyReading{550245 + 38071, 49040});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_UPDATE, "a new tick produces an update");
+  check(near(update.power_w, 1142.13f), "the update carries the derived power");
+  check(update.publish_energy, "the update publishes the total");
+}
+
+void test_tracker_rebaselines_on_a_backwards_counter() {
+  EnergyState state{};
+  energy_update(&state, EnergyReading{550245, 49039});
+  EnergyUpdate update = energy_update(&state, EnergyReading{550000, 49040});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_REBASELINE, "a backwards counter rebaselines");
+  check(!update.publish_energy, "a backwards counter publishes nothing");
+}
+
+void test_tracker_never_publishes_a_lower_total() {
+  EnergyState state{};
+  energy_update(&state, EnergyReading{550245, 49039});
+  // The counter goes backwards and the unit recovers.
+  energy_update(&state, EnergyReading{120000, 49040});
+  EnergyUpdate update = energy_update(&state, EnergyReading{120500, 49041});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_UPDATE, "the recovery produces an update");
+  check(!update.publish_energy, "the lower total is not published");
+
+  // The counter climbs back at a plausible rate. The total stays unpublished
+  // until it passes the last published value.
+  uint64_t counter = 120500;
+  uint16_t tick = 49041;
+  bool republished = false;
+  for (int i = 0; i < 20; i++) {
+    counter += 38071;
+    tick++;
+    update = energy_update(&state, EnergyReading{counter, tick});
+    if (update.publish_energy) {
+      republished = true;
+      check(counter > 550245, "the total is republished only once it climbs past the last value");
+      break;
+    }
+  }
+  check(republished, "the total is published again once it climbs past");
+}
+
+void test_tracker_suspect_latches_the_total() {
+  EnergyState state{};
+  energy_update(&state, EnergyReading{550245, 49039});
+  EnergyUpdate update = energy_update(&state, EnergyReading{550245 + 100000000ULL, 49040});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_SUSPECT, "an implausible delta is suspect");
+  // The power keeps working, the total does not.
+  update = energy_update(&state, EnergyReading{550245 + 100000000ULL + 38071, 49041});
+  check(update.action == esphome::tcl_ac::ENERGY_ACTION_UPDATE, "the next tick still updates");
+  check(!update.publish_energy, "the suspect total is not published");
+  check(near(update.power_w, 1142.13f), "the power is still published while suspect");
+}
+
 struct Test {
   const char *name;
   void (*fn)();
@@ -251,6 +349,7 @@ int main() {
       {"fixtures_have_valid_checksum", test_fixtures_have_valid_checksum},
       {"decode_all_frames", test_decode_all_frames},
       {"decode_rejects_invalid_bcd", test_decode_rejects_invalid_bcd},
+      {"decode_rejects_wrong_markers", test_decode_rejects_wrong_markers},
       {"delta_power_values", test_delta_power_values},
       {"delta_same_tick", test_delta_same_tick},
       {"delta_counter_backwards", test_delta_counter_backwards},
@@ -258,6 +357,12 @@ int main() {
       {"delta_tick_backwards", test_delta_tick_backwards},
       {"delta_tick_wrap", test_delta_tick_wrap},
       {"delta_zero_energy", test_delta_zero_energy},
+      {"tracker_first_reading_publishes_energy", test_tracker_first_reading_publishes_energy},
+      {"tracker_same_tick_publishes_nothing", test_tracker_same_tick_publishes_nothing},
+      {"tracker_publishes_power_on_a_new_tick", test_tracker_publishes_power_on_a_new_tick},
+      {"tracker_rebaselines_on_a_backwards_counter", test_tracker_rebaselines_on_a_backwards_counter},
+      {"tracker_never_publishes_a_lower_total", test_tracker_never_publishes_a_lower_total},
+      {"tracker_suspect_latches_the_total", test_tracker_suspect_latches_the_total},
   };
   for (const Test &t : tests) {
     int before = failures;

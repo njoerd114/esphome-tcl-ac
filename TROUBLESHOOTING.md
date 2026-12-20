@@ -279,3 +279,50 @@ If component still doesn't appear:
 4. Mention your hardware (ESP32 model, board type)
 
 GitHub Issues: https://github.com/Kannix2005/esphome-tcl-ac/issues
+
+---
+
+# Troubleshooting: The energy sensor stopped updating
+
+## Problem
+The `energy` sensor has a value but never changes any more, while `active_power`
+keeps updating normally.
+
+## Symptoms
+```
+[E][tcl_ac:xxx]: Implausible energy delta, the counter total is not trustworthy
+```
+and the `energy` entity stays at its last value. The log line may have rotated out
+of the log buffer by the time you notice.
+
+## Causes
+
+### 1. The counter jumped by an amount that cannot be real (most likely)
+
+The whole-kWh bytes of the counter (`payload[4..6]`) were never non-zero in the
+recorded frames, so their byte order is unverified. If it is wrong, the counter
+jumps by roughly 10 000 kWh when the AC passes 1 kWh. The component detects a jump
+that no electrical load could produce and stops publishing the total rather than
+publish a wrong one.
+
+**Solution**: restart the ESP. The component re-reads the counter and either
+resumes normally (if the jump was a one-off corrupt frame) or latches again (if the
+byte order really is wrong, in which case the total must not be trusted anyway).
+
+To confirm the byte order, let the AC run until the counter passes 1 kWh — roughly
+30 minutes of heating at 900 W from 0.550245 kWh — and check that the value goes
+from 0.999999 kWh to 1.000000 kWh without a jump.
+
+### 2. The AC stopped answering
+
+If the AC is switched off at the wall its indoor unit is unpowered, so it no longer
+replies on the UART and the sensor goes stale instead of updating. The same happens
+if the UART wiring is disturbed.
+
+**Solution**: power the AC and check that `active_power` starts updating again.
+
+## Note
+
+`active_power` keeps working in case 1, because it is derived from the tick counter
+and does not depend on the absolute total. Only the cumulative `energy` value is
+affected.

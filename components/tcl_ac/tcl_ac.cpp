@@ -367,18 +367,12 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   publish_if_changed(this->voltage_sensor_, (float) p[40]);
 }
 
-void TclAcClimate::publish_energy_(uint64_t counter) {
-  // Never publish a value below the last one published. A decrease would be
-  // read by Home Assistant as a meter reset and restart the cost statistics.
-  if (this->energy_published_ && counter < this->last_published_energy_) return;
-  publish_if_changed(this->energy_sensor_, (float) counter * 1e-6f);
-  this->last_published_energy_ = counter;
-  this->energy_published_ = true;
-}
-
 // The 0x0A reply carries a cumulative energy counter for the outdoor unit and
 // a tick counter that advances once every 120 s. The byte layout is in
 // tcl_ac_energy.h and PROTOCOL.md.
+//
+// What may be published is decided by the tracker in tcl_ac_energy.h: the
+// total never decreases and an implausible jump latches it as untrustworthy.
 void TclAcClimate::parse_energy_(const uint8_t *p) {
   EnergyReading reading{};
   if (!decode_energy(p, &reading)) {
@@ -386,36 +380,26 @@ void TclAcClimate::parse_energy_(const uint8_t *p) {
     return;
   }
 
-  if (!this->energy_baseline_valid_) {
-    this->energy_baseline_valid_ = true;
-    this->last_energy_ = reading;
-    this->publish_energy_(reading.counter);
-    return;
-  }
-
-  float power = 0.0f;
-  switch (energy_delta(this->last_energy_, reading, &power)) {
-    case ENERGY_DELTA_NO_NEW_TICK:
+  const EnergyUpdate update = energy_update(&this->energy_state_, reading);
+  switch (update.action) {
+    case ENERGY_ACTION_NONE:
       return;  // same tick, nothing accumulated since the last reading
-    case ENERGY_DELTA_BACKWARDS:
+    case ENERGY_ACTION_REBASELINE:
       ESP_LOGW(TAG, "Energy counter went backwards, ignoring");
-      this->last_energy_ = reading;
       return;
-    case ENERGY_DELTA_IMPLAUSIBLE:
+    case ENERGY_ACTION_SUSPECT:
       // The whole-kWh bytes are unverified locally, so a jump of this size is
       // most likely the 1 kWh rollover with the wrong byte order. Stop
       // publishing the total rather than publish a wrong one.
       ESP_LOGE(TAG, "Implausible energy delta, the counter total is not trustworthy");
-      this->energy_suspect_ = true;
-      this->last_energy_ = reading;
       return;
-    case ENERGY_DELTA_OK:
+    case ENERGY_ACTION_UPDATE:
       break;
   }
 
-  if (!this->energy_suspect_) this->publish_energy_(reading.counter);
-  publish_if_changed(this->active_power_sensor_, power);
-  this->last_energy_ = reading;
+  if (update.publish_energy)
+    publish_if_changed(this->energy_sensor_, (float) reading.counter * 1e-6f);
+  publish_if_changed(this->active_power_sensor_, update.power_w);
 }
 
 void TclAcClimate::update_current_temperature_() {

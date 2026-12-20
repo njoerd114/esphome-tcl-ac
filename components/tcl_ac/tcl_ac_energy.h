@@ -44,6 +44,30 @@ enum EnergyDelta {
   ENERGY_DELTA_IMPLAUSIBLE,       // the implied power is not believable
 };
 
+// What a new reading means for the sensors.
+enum EnergyAction {
+  ENERGY_ACTION_NONE = 0,   // same tick, nothing accumulated
+  ENERGY_ACTION_REBASELINE,  // the counter went backwards, re-baseline
+  ENERGY_ACTION_SUSPECT,     // the implied power is not believable
+  ENERGY_ACTION_UPDATE,      // a new tick with a usable power reading
+};
+
+// The result of feeding a reading to the tracker.
+struct EnergyUpdate {
+  EnergyAction action{ENERGY_ACTION_NONE};
+  float power_w{0.0f};         // valid when action == ENERGY_ACTION_UPDATE
+  bool publish_energy{false};  // valid when action == ENERGY_ACTION_UPDATE
+};
+
+// Everything the component remembers between readings.
+struct EnergyState {
+  EnergyReading last{0, 0};
+  uint64_t last_published{0};
+  bool baseline_valid{false};
+  bool published{false};
+  bool suspect{false};
+};
+
 // Decode the 45 payload bytes of a 0x0A reply.
 //
 // The energy is stored as six BCD digits split over payload[3], payload[16]
@@ -52,6 +76,11 @@ enum EnergyDelta {
 //
 // Returns false if any of the six energy bytes is not valid BCD.
 inline bool decode_energy(const uint8_t *p, EnergyReading *out) {
+  // A reply that carries no data has different markers. The XOR checksum is
+  // weak enough that this is worth checking on its own.
+  if (p[0] != 0x04 || p[2] != 0x0C)
+    return false;
+
   // Every energy byte must be valid BCD: both nibbles 0-9.
   const uint8_t energy_bytes[6] = {p[3], p[4], p[5], p[6], p[15], p[16]};
   for (uint8_t i = 0; i < 6; i++) {
@@ -98,6 +127,67 @@ inline EnergyDelta energy_delta(const EnergyReading &prev, const EnergyReading &
 
   *power_w = power;
   return ENERGY_DELTA_OK;
+}
+
+// Feed a new reading to the tracker and work out what may be published.
+//
+// The tracker owns the rules that keep the sensors honest:
+//   - the energy total never decreases, because Home Assistant reads a
+//     decrease as a meter reset and restarts the cost statistics;
+//   - an implausible delta latches the total as untrustworthy while the
+//     power keeps working, because the power comes from the tick counter
+//     and does not depend on the absolute total.
+inline EnergyUpdate energy_update(EnergyState *state, const EnergyReading &reading) {
+  EnergyUpdate update;
+
+  if (!state->baseline_valid) {
+    state->baseline_valid = true;
+    state->last = reading;
+    state->last_published = reading.counter;
+    state->published = true;
+    update.action = ENERGY_ACTION_UPDATE;
+    update.publish_energy = true;
+    return update;
+  }
+
+  float power = 0.0f;
+  switch (energy_delta(state->last, reading, &power)) {
+    case ENERGY_DELTA_NO_NEW_TICK:
+      update.action = ENERGY_ACTION_NONE;
+      return update;
+
+    case ENERGY_DELTA_BACKWARDS:
+      state->last = reading;
+      update.action = ENERGY_ACTION_REBASELINE;
+      return update;
+
+    case ENERGY_DELTA_IMPLAUSIBLE:
+      // The whole-kWh bytes are unverified locally, so a jump of this size is
+      // most likely the 1 kWh rollover with the wrong byte order. Stop
+      // publishing the total rather than publish a wrong one.
+      state->suspect = true;
+      state->last = reading;
+      update.action = ENERGY_ACTION_SUSPECT;
+      return update;
+
+    case ENERGY_DELTA_OK:
+      break;
+  }
+
+  state->last = reading;
+  update.action = ENERGY_ACTION_UPDATE;
+  update.power_w = power;
+
+  if (state->suspect)
+    return update;
+
+  if (state->published && reading.counter < state->last_published)
+    return update;  // publish_energy stays false
+
+  state->last_published = reading.counter;
+  state->published = true;
+  update.publish_energy = true;
+  return update;
 }
 
 }  // namespace tcl_ac

@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The whole-kWh bytes of the counter were never non-zero in the recordings, so the
   rollover at 1 kWh is unverified. The component rejects a jump it cannot explain
   rather than publishing it, but the byte order should be confirmed against a meter
-  before the cumulative value is trusted for cost accounting.
+  before the cumulative value is trusted for cost accounting. If the total does get
+  latched, a restart of the ESP clears it — see TROUBLESHOOTING.md.
 - The counter is only readable while the AC's indoor unit is powered.
 
 ## [2.0.0] - 2026-12-15
