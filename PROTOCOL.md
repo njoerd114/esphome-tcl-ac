@@ -208,12 +208,17 @@ auto fan mode it moves continuously:
 
 | commanded fan step (payload[3] bits 4-6) | payload[29] values observed |
 |---|---|
-| 0 (auto) | 60, 68, 74, 78, 80, 82, 84, 88, 90, 92, 96, 98, 100, 102, 104, 106, 108, 110 |
-| 1 | 60, 80, 85, 90, 92, 98, 100 |
+| 0 (auto) | 0, 60, 68, 74, 78, 80, 82, 84, 88, 90, 92, 96, 98, 100, 102, 104, 106, 108, 110 |
+| 1 | 0, 60, 80, 85, 90, 92, 98, 100 |
 | 2 | 80, 86, 92 |
 | 3 | 80, 98, 108 |
 | 4 | 80, 86, 108 |
 | 5 | 86, 92, 98 |
+
+**0 means the fan is stopped**, not that the speed is below the curve: 122 of the 428
+recorded frames report 0, and 51 of those are with the unit powered on — defrost and
+anti-cold-draft pauses where the compressor keeps running while the indoor fan stops.
+The airflow is therefore zero in those frames, not the lowest value of a curve.
 
 So the AC also picks a different speed in different modes for the same user setting.
 That makes a single calibration curve (reported speed → volumetric flow) enough to

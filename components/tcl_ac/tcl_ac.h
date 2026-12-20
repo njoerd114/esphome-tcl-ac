@@ -175,7 +175,6 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void parse_status_(const uint8_t *payload);
   void parse_energy_(const uint8_t *payload);
   void publish_measurements_(const uint8_t *payload);
-  float current_airflow_() const;
   void adopt_reported_settings_(const uint8_t *payload);
   void update_current_temperature_();
 
@@ -225,9 +224,8 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   sensor::Sensor *airflow_sensor_{nullptr};
   sensor::Sensor *thermal_power_sensor_{nullptr};
 
-  // Airflow calibration and the last reported fan speed.
+  // Airflow calibration.
   std::vector<AirflowPoint> airflow_curve_;
-  uint16_t last_fan_speed_{0};
 
   // Last accepted 0x0A reading and the rules that guard what may be published.
   EnergyState energy_state_{};

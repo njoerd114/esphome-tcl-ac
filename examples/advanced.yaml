@@ -185,6 +185,11 @@ sensor:
   # Supply (outlet) air temperature, needed for the AC's thermal_power sensor.
   # Replace this placeholder with a real sensor in the outlet air stream, for
   # example a dallas_temp sensor or one fed over MQTT.
+  # If the reading comes over MQTT or from Home Assistant, add a timeout
+  # filter so a source that dies silently does not freeze thermal_power at its
+  # last value:
+  #   filters:
+  #     - timeout: 10min
   - platform: template
     id: supply_air
     name: "AC Supply Air Temperature"

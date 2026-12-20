@@ -42,6 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty.
 - An `airflow` sensor configured without an `airflow_curve` publishes unknown
   (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
+- A reported fan speed of 0 means the fan is stopped, and the airflow is then 0. The
+  AC reports 0 during defrost and anti-cold-draft pauses while the compressor runs,
+  and whenever the unit is off, so this state is common rather than exceptional.
+  Previously the value fell through to the lowest point of the airflow curve, which
+  invented a large airflow and a phantom thermal power in 28 % of the recorded
+  frames.
+- Give the supply-air sensor a timeout filter (for example `- timeout: 10min`). A
+  sensor that goes silent keeps its last value, which would otherwise freeze
+  `thermal_power` at a number computed from a stale temperature.
 - On a multisplit the energy counter belongs to the outdoor unit, so only one
   instance may configure `energy` and `active_power`. That the units share the
   counter is inferred from the single-unit captures and has not been measured on

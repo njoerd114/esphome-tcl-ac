@@ -297,6 +297,9 @@ climate:
     thermal_power:
       id: my_ac_thermal_power
       name: "AC Thermal Power"
+    active_power:
+      id: my_ac_active_power
+      name: "AC Active Power"
 ```
 
 `thermal_power` is signed: **positive is heat delivered to the room, negative is heat
@@ -344,13 +347,29 @@ Further caveats:
   without them is a configuration error rather than a sensor that quietly stays empty.
 - An `airflow` sensor on its own, without an `airflow_curve`, publishes unknown
   (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
+- **Give the supply sensor a timeout.** A sensor that goes silent keeps its last
+  value forever, and `thermal_power` would keep publishing numbers computed from a
+  temperature that may be hours old. A timeout filter turns silence into NaN, which
+  the component propagates:
+  ```yaml
+  sensor:
+    - platform: mqtt_subscribe
+      id: supply_air
+      name: "Supply Air"
+      topic: ac/supply_air
+      filters:
+        - timeout: 10min
+  ```
+- **Small readings are noise, not measurements.** The absolute error is
+  `0.335 · flow · δT`, about 80–170 W for a 0.5–1 K temperature error. When the
+  unit is near setpoint, or in fan-only, ΔT is small and the error dominates, so a
+  `thermal_power` near zero means "nothing measurable", not "nothing happening".
 
 #### Wiring the supply-air temperature sensor
 
 The AC does not report the outlet air temperature, so it has to come from a sensor you
-mount yourself. `supply_temperature` takes any ESPHome sensor id. See
-[Wiring the supply-air temperature sensor](#wiring-the-supply-air-temperature-sensor)
-below for the options and where to put it.
+mount yourself. `supply_temperature` takes any ESPHome sensor id. The options and the
+mounting are described below.
 
 **Where it goes: the mixed outlet air, downstream of the indoor coil.**
 
@@ -380,9 +399,11 @@ coil face: the coil face and the mixed outlet air can differ by several kelvin.
 
 **Sensor options** (all four YAML blocks below are verified against ESPHome 2026.12):
 
-A DS18B20 on a 1-Wire bus. Cheapest, ±0.5 °C, and the sensor is a poor thermal sensor
-on its own — keep the bare TO-92 package out of the airstream if you can, or put it in a
-small vented sleeve so it is shielded from the casing but still has air moving over it.
+A DS18B20 on a 1-Wire bus. Cheapest, ±0.5 °C. The bare TO-92 package is a poor
+thermal sensor on its own — it picks up radiant heat from the unit's casing and from
+the wall. Keep it **in the airstream but shielded from surfaces**: a small vented
+sleeve around it, or a short piece of sleeving with holes, does that, while still
+letting air move over the element.
 
 ```yaml
 one_wire:
@@ -436,6 +457,8 @@ sensor:
     id: supply_air
     name: "Supply Air"
     topic: ac/supply_air
+    filters:
+      - timeout: 10min
 ```
 
 ```yaml
@@ -456,7 +479,8 @@ your ESP, never to the AC.
 **Checking the installation:**
 
 - In heating mode the supply air should read several kelvin **above** the room
-  temperature — roughly 10–18 K at load. In cooling it should read below it.
+  temperature — as a rule of thumb 10–20 K at load, though that figure is not measured
+  here. In cooling it should read below it.
 - If it reads within about 1 K of the room temperature while heating, the sensor is in
   the wrong place: too close to the casing or the wall, or in a still pocket.
 - The component uses the external `sensor:` for the room temperature when you configure
@@ -464,6 +488,9 @@ your ESP, never to the AC.
   difference, since the heat balance runs between the outlet air and the room air.
 - A 0.5 K error on the supply sensor is 5 % on a 10 K difference, which is why it is
   worth checking the reading against a reference thermometer in the same airstream once.
+- If the sensor is fed over MQTT or from Home Assistant, give it a **timeout filter**
+  (see the COP caveats above): a source that dies silently would otherwise freeze
+  `thermal_power` at its last value.
 
 ### Multisplit
 

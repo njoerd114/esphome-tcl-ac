@@ -378,8 +378,11 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   publish_if_changed(this->voltage_sensor_, (float) p[40]);
 
   // Airflow and sensible heat flow, if the user configured them.
-  this->last_fan_speed_ = p[29];
-  const float airflow = this->current_airflow_();
+  // A stopped fan moves no air, and a unit that reports itself off is not
+  // moving air either. The AC reports a fan speed of 0 during defrost and
+  // anti-cold-draft pauses while the compressor runs.
+  const bool fan_running = (p[2] & STA_POWER) != 0 && p[29] > 0;
+  const float airflow = fan_running ? airflow_at(this->airflow_curve_, (float) p[29] * 10.0f) : 0.0f;
   publish_if_changed(this->airflow_sensor_, airflow);
 
   if (this->thermal_power_sensor_ != nullptr) {
@@ -396,13 +399,6 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
       value = thermal_power(airflow, this->supply_temperature_sensor_->state, this->current_temperature);
     publish_if_changed(this->thermal_power_sensor_, value);
   }
-}
-
-// The volumetric flow at the fan speed the AC currently reports.
-float TclAcClimate::current_airflow_() const {
-  // payload[29] is the raw fan speed field; the curve is keyed on the value
-  // the `fan_speed` sensor shows, which is that field times ten.
-  return airflow_at(this->airflow_curve_, (float) this->last_fan_speed_ * 10.0f);
 }
 
 // The 0x0A reply carries a cumulative energy counter for the outdoor unit and

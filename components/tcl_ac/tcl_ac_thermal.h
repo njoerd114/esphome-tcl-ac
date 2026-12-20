@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <vector>
 
 namespace esphome {
@@ -70,9 +69,17 @@ inline float interpolate_airflow(const std::vector<AirflowPoint> &curve, float s
 //
 // NaN when there is no curve: without a calibration the flow is unknown, which
 // is not the same as no air moving.
+//
+// A reported speed of 0 means the fan is stopped. That is a known flow of zero,
+// not a speed below the curve's range: the AC reports 0 during defrost and
+// anti-cold-draft pauses while the compressor runs, and whenever the unit is
+// off, so clamping it to the curve's lowest point would invent a large airflow
+// in a state that is common, not exceptional.
 inline float airflow_at(const std::vector<AirflowPoint> &curve, float speed) {
   if (curve.empty())
     return NAN;
+  if (speed <= 0.0f)
+    return 0.0f;
   return interpolate_airflow(curve, speed);
 }
 

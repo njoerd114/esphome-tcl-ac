@@ -103,6 +103,22 @@ void test_airflow_at_with_a_curve() {
   check(near(esphome::tcl_ac::airflow_at(curve, 80), 470), "the curve is interpolated");
 }
 
+// The AC reports 0 when the fan is stopped, which happens in 28% of the
+// captured frames - defrost pauses and anti-cold-draft pauses while the
+// compressor runs, plus every frame with the unit off. A stopped fan moves
+// no air; it must not fall through to the curve's lowest point.
+void test_airflow_at_stopped_fan_is_no_flow() {
+  std::vector<AirflowPoint> curve = {{60, 380}, {100, 560}};
+  check(near(esphome::tcl_ac::airflow_at(curve, 0), 0), "a stopped fan means no flow, not the curve minimum");
+}
+
+// Two points with the same speed would divide by zero when interpolating.
+void test_duplicate_speeds_do_not_divide_by_zero() {
+  std::vector<AirflowPoint> curve = {{60, 380}, {60, 400}};
+  std::vector<AirflowPoint> sorted = prepare_airflow_curve(curve);
+  check(!std::isnan(esphome::tcl_ac::airflow_at(sorted, 60)), "duplicate speeds do not produce NaN");
+}
+
 struct Test {
   const char *name;
   void (*fn)();
@@ -124,6 +140,8 @@ int main() {
       {"thermal_power_zero_flow", test_thermal_power_zero_flow},
       {"airflow_at_unknown_without_a_curve", test_airflow_at_unknown_without_a_curve},
       {"airflow_at_with_a_curve", test_airflow_at_with_a_curve},
+      {"airflow_at_stopped_fan_is_no_flow", test_airflow_at_stopped_fan_is_no_flow},
+      {"duplicate_speeds_do_not_divide_by_zero", test_duplicate_speeds_do_not_divide_by_zero},
   };
   for (const Test &t : tests) {
     int before = failures;
