@@ -340,8 +340,130 @@ Further caveats:
   cooling; the real capacity is higher, so the COP reads high unless latent load is added.
 - **The curve is a calibration, not a constant.** It is per indoor unit, and dirt in the
   filter changes the fan curve over time.
-- `thermal_power` needs `supply_temperature`; configuring it without one is a
-  configuration error rather than a sensor that quietly stays empty.
+- `thermal_power` needs `supply_temperature` and `airflow_curve`; configuring it
+  without them is a configuration error rather than a sensor that quietly stays empty.
+- An `airflow` sensor on its own, without an `airflow_curve`, publishes unknown
+  (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
+
+#### Wiring the supply-air temperature sensor
+
+The AC does not report the outlet air temperature, so it has to come from a sensor you
+mount yourself. `supply_temperature` takes any ESPHome sensor id. See
+[Wiring the supply-air temperature sensor](#wiring-the-supply-air-temperature-sensor)
+below for the options and where to put it.
+
+**Where it goes: the mixed outlet air, downstream of the indoor coil.**
+
+```
+        ┌───────────────────────────┐
+        │  indoor unit, coil inside │
+        └───────────────────────────┘
+             ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓      outlet jet, the streams have mixed
+              [sensor]               2-5 cm below the louvre, in the jet
+              ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓
+             (room air)              the return air / room sensor is on the
+                                     other side of the unit — that is the
+                                     temperature the AC already reports
+```
+
+- **Not on the coil, and not on the refrigerant pipes.** The coil temperature is what
+  `indoor_coil_temperature` reports, and it runs well above the air.
+- **Not in the room.** You already have the room temperature; you need the other end of
+  the heat balance.
+- **Not touching the wall, the ceiling or the unit's casing.** Those are at room
+  temperature and will drag the reading towards it.
+- **Not sealed in a closed box.** The sensor needs air moving over it, or it reads the
+  box.
+
+The reference point is the *mixed* jet a few centimetres out, not the air right at the
+coil face: the coil face and the mixed outlet air can differ by several kelvin.
+
+**Sensor options** (all four YAML blocks below are verified against ESPHome 2026.12):
+
+A DS18B20 on a 1-Wire bus. Cheapest, ±0.5 °C, and the sensor is a poor thermal sensor
+on its own — keep the bare TO-92 package out of the airstream if you can, or put it in a
+small vented sleeve so it is shielded from the casing but still has air moving over it.
+
+```yaml
+one_wire:
+  - platform: gpio
+    id: ow_bus
+    pin: GPIO4
+
+sensor:
+  - platform: dallas_temp
+    id: supply_air
+    name: "Supply Air"
+    one_wire_id: ow_bus
+    resolution: 12
+```
+
+Wiring: three wires (red, black, white), and a **4.7 kΩ pull-up resistor from the data
+line to 3.3 V**. Keep the cable under about 5 m, use twisted or shielded cable, and run
+it away from the UART cable and the mains wiring.
+
+An SHT3x or SHT4x on I2C. Better long-term stability and ±0.2 °C, at the cost of four
+wires and a bus.
+
+```yaml
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+
+sensor:
+  - platform: sht3xd
+    id: sht3xd_device
+    address: 0x44
+    temperature:
+      id: supply_air
+      name: "Supply Air"
+```
+
+Note the two ids: `sht3xd_device` is the device, and the `temperature` entry is the
+sensor you point `supply_temperature` at.
+
+A reading forwarded from somewhere else. If another controller near the unit already has
+a probe in the right place, feed it in over MQTT or from Home Assistant. Note that a
+Shelly's *internal* temperature sensor measures the device, not the air, so it does not
+work for this.
+
+```yaml
+mqtt:
+  broker: 192.168.1.10
+
+sensor:
+  - platform: mqtt_subscribe
+    id: supply_air
+    name: "Supply Air"
+    topic: ac/supply_air
+```
+
+```yaml
+sensor:
+  - platform: homeassistant
+    id: supply_air
+    name: "Supply Air"
+    entity_id: sensor.ac_supply_air
+```
+
+**Mains safety.** The indoor unit is mains powered. The sensor wiring is low voltage and
+must stay that way: keep it insulated, keep it away from the mains conductors, and do
+not run it alongside the AC's own wiring. The sensor does not need to go inside the
+unit, so there is no reason to open its wiring compartment. The UART tap to the AC's
+board and the temperature sensor are separate things — the sensor goes to a GPIO of
+your ESP, never to the AC.
+
+**Checking the installation:**
+
+- In heating mode the supply air should read several kelvin **above** the room
+  temperature — roughly 10–18 K at load. In cooling it should read below it.
+- If it reads within about 1 K of the room temperature while heating, the sensor is in
+  the wrong place: too close to the casing or the wall, or in a still pocket.
+- The component uses the external `sensor:` for the room temperature when you configure
+  one, and the AC's own room sensor otherwise. Either is the right reference for the
+  difference, since the heat balance runs between the outlet air and the room air.
+- A 0.5 K error on the supply sensor is 5 % on a 10 K difference, which is why it is
+  worth checking the reading against a reference thermometer in the same airstream once.
 
 ### Multisplit
 

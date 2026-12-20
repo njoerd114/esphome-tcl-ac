@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A host unit test for the airflow curve and the thermal power formula
   (`tests/test_thermal.cpp`), run in CI.
 - Documentation for the COP recipe, its accuracy, and the multisplit arrangement.
+- Documentation for wiring the supply-air temperature sensor: where to mount it
+  (the mixed outlet jet, not the coil and not the room), four sensor options with
+  verified YAML, the mains-safety points, and how to check the installation.
 
 ### Changed
 - `PROTOCOL.md`: `payload[29]` is now documented as a **continuous actual fan
@@ -34,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reading.
 - In cooling only the sensible heat is measured, so the COP reads high unless
   latent load is added.
-- `thermal_power` requires `supply_temperature`; configuring it without one is a
-  configuration error rather than a sensor that quietly stays empty.
+- `thermal_power` requires `supply_temperature` and `airflow_curve`; configuring it
+  without them is a configuration error rather than a sensor that quietly stays
+  empty.
+- An `airflow` sensor configured without an `airflow_curve` publishes unknown
+  (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
 - On a multisplit the energy counter belongs to the outdoor unit, so only one
   instance may configure `energy` and `active_power`. That the units share the
   counter is inferred from the single-unit captures and has not been measured on

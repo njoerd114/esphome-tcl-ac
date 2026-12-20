@@ -14,6 +14,7 @@
 // with rho = 1.2 kg/m3 and cp = 1005 J/(kg K).
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -63,6 +64,16 @@ inline float interpolate_airflow(const std::vector<AirflowPoint> &curve, float s
     }
   }
   return curve.back().flow;
+}
+
+// The volumetric flow at a reported fan speed, in m³/h.
+//
+// NaN when there is no curve: without a calibration the flow is unknown, which
+// is not the same as no air moving.
+inline float airflow_at(const std::vector<AirflowPoint> &curve, float speed) {
+  if (curve.empty())
+    return NAN;
+  return interpolate_airflow(curve, speed);
 }
 
 // The sensible heat flow of the indoor unit, in W.

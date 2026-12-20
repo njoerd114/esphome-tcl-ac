@@ -78,14 +78,22 @@ MEASUREMENTS = {
 
 
 # The AC does not report the outlet air temperature, so the sensible heat
-# flow cannot be computed without an external sensor for it.
+# flow cannot be computed without an external sensor for it. And without an
+# airflow curve there is no flow to multiply it by.
 def _validate_thermal_power(config):
-    if "thermal_power" in config and "supply_temperature" not in config:
-        raise cv.Invalid(
-            "'thermal_power' needs a 'supply_temperature' sensor: the AC does not "
-            "report the outlet air temperature, so it cannot be derived from the "
-            "status packet"
-        )
+    if "thermal_power" in config:
+        if "supply_temperature" not in config:
+            raise cv.Invalid(
+                "'thermal_power' needs a 'supply_temperature' sensor: the AC does not "
+                "report the outlet air temperature, so it cannot be derived from the "
+                "status packet"
+            )
+        if "airflow_curve" not in config:
+            raise cv.Invalid(
+                "'thermal_power' needs an 'airflow_curve': the thermal power is the "
+                "airflow times the temperature difference, and the AC does not report "
+                "the airflow either"
+            )
     return config
 
 # Climate platform schema (ESPHome 2026+ renamed CLIMATE_SCHEMA to _CLIMATE_SCHEMA)

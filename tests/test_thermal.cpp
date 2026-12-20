@@ -92,6 +92,17 @@ void test_thermal_power_zero_flow() {
   check(near(thermal_power(0, 40, 20), 0), "no flow means no heat flow");
 }
 
+void test_airflow_at_unknown_without_a_curve() {
+  // No curve means no calibration, which is "unknown", not "no airflow".
+  std::vector<AirflowPoint> curve;
+  check(std::isnan(esphome::tcl_ac::airflow_at(curve, 80)), "an empty curve gives an unknown flow");
+}
+
+void test_airflow_at_with_a_curve() {
+  std::vector<AirflowPoint> curve = {{60, 380}, {100, 560}};
+  check(near(esphome::tcl_ac::airflow_at(curve, 80), 470), "the curve is interpolated");
+}
+
 struct Test {
   const char *name;
   void (*fn)();
@@ -111,6 +122,8 @@ int main() {
       {"thermal_power_is_signed", test_thermal_power_is_signed},
       {"thermal_power_magnitude", test_thermal_power_magnitude},
       {"thermal_power_zero_flow", test_thermal_power_zero_flow},
+      {"airflow_at_unknown_without_a_curve", test_airflow_at_unknown_without_a_curve},
+      {"airflow_at_with_a_curve", test_airflow_at_with_a_curve},
   };
   for (const Test &t : tests) {
     int before = failures;

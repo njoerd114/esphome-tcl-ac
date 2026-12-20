@@ -400,11 +400,9 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
 
 // The volumetric flow at the fan speed the AC currently reports.
 float TclAcClimate::current_airflow_() const {
-  if (this->airflow_curve_.empty())
-    return 0.0f;
   // payload[29] is the raw fan speed field; the curve is keyed on the value
   // the `fan_speed` sensor shows, which is that field times ten.
-  return interpolate_airflow(this->airflow_curve_, (float) this->last_fan_speed_ * 10.0f);
+  return airflow_at(this->airflow_curve_, (float) this->last_fan_speed_ * 10.0f);
 }
 
 // The 0x0A reply carries a cumulative energy counter for the outdoor unit and
