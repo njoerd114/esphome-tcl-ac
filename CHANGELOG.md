@@ -5,6 +5,42 @@ All notable changes to the ESPHome TCL AC component will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-20
+
+### Added
+- Optional sensors `airflow` (m³/h) and `thermal_power` (W) for a COP.
+  - `airflow` comes from an `airflow_curve` in the config (reported fan speed →
+    m³/h) and the fan speed the AC reports.
+  - `thermal_power` is the indoor unit's sensible heat flow, signed: positive is
+    heat delivered to the room, negative is heat removed from it.
+- A `supply_temperature` config option: an external sensor for the outlet air
+  temperature, which the AC does not report.
+- A host unit test for the airflow curve and the thermal power formula
+  (`tests/test_thermal.cpp`), run in CI.
+- Documentation for the COP recipe, its accuracy, and the multisplit arrangement.
+
+### Changed
+- `PROTOCOL.md`: `payload[29]` is now documented as a **continuous actual fan
+  speed**, not the commanded step. Within one commanded step it takes many values,
+  which is what makes a single airflow calibration curve work in every mode
+  including auto.
+
+### Known limitations
+- A COP computed from these sensors is roughly ±30%. The airflow curve is a
+  calibration the user has to measure, and it drifts with filter loading. It is a
+  comparator, not a certified figure.
+- `thermal_power` is unknown (NaN) in dry mode, where the latent load dominates
+  and air temperature cannot express it, and while the supply sensor has no
+  reading.
+- In cooling only the sensible heat is measured, so the COP reads high unless
+  latent load is added.
+- `thermal_power` requires `supply_temperature`; configuring it without one is a
+  configuration error rather than a sensor that quietly stays empty.
+- On a multisplit the energy counter belongs to the outdoor unit, so only one
+  instance may configure `energy` and `active_power`. That the units share the
+  counter is inferred from the single-unit captures and has not been measured on
+  a multisplit; README.md gives the test.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added

@@ -165,7 +165,7 @@ Answer to both SET and POLL. The layout is **not** the SET layout.
 | [25] | ~ | indoor coil temperature: value × 0.4 - 20 °C |
 | [26] [27] | ? | 0xFF 0x42 |
 | [28] | ✔ | 0x80 quiet |
-| [29] | ~ | indoor fan speed; 0 when stopped, 60..110 running (probably rpm / 10) |
+| [29] | ~ | indoor fan speed; 0 when stopped, 60..110 running (probably rpm / 10). A **continuous actual speed**, not the commanded step — see below |
 | [30] | ✔ | outdoor temperature: value - 20 °C |
 | [31] | ~ | outdoor coil temperature: value - 20 °C |
 | [32] | ~ | compressor discharge temperature: value - 20 °C |
@@ -199,6 +199,30 @@ turbo active the byte reads 0x94 in heat mode, which the old interpretation took
 
 Observed: 0x00 off, 0x12 fan only, 0x14 heat, 0x34 heat + display, 0x54 heat + eco,
 0x94 heat + turbo, 0x55 auto + eco.
+
+### Indoor fan speed ✔ (scale ~)
+
+`payload[29]` is the **actual** fan speed, not the commanded step. Within a single
+commanded fan step it takes many values, because the AC varies the speed itself — in
+auto fan mode it moves continuously:
+
+| commanded fan step (payload[3] bits 4-6) | payload[29] values observed |
+|---|---|
+| 0 (auto) | 60, 68, 74, 78, 80, 82, 84, 88, 90, 92, 96, 98, 100, 102, 104, 106, 108, 110 |
+| 1 | 60, 80, 85, 90, 92, 98, 100 |
+| 2 | 80, 86, 92 |
+| 3 | 80, 98, 108 |
+| 4 | 80, 86, 108 |
+| 5 | 86, 92, 98 |
+
+So the AC also picks a different speed in different modes for the same user setting.
+That makes a single calibration curve (reported speed → volumetric flow) enough to
+derive the airflow in every mode, including auto, where a table per mode and per step
+would have no value to give. See README.md → "COP".
+
+The scale itself (rpm / 10) is inferred, not cross-checked. The curve is keyed on the
+numbers the `fan_speed` sensor publishes, so the airflow does not depend on the scale
+being right.
 
 ### Room temperature ✔
 
