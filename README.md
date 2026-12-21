@@ -529,6 +529,7 @@ climate:
     name: "Living Room"
     uart_id: uart_living
     supply_temperature: living_supply
+    airflow_curve: { 600: 380, 800: 470, 1000: 560 }
     energy: { name: "AC Energy" }        # the outdoor unit's energy
     active_power: { id: ac_active_power, name: "AC Active Power" }
     airflow: { name: "Living Airflow" }
@@ -539,6 +540,7 @@ climate:
     name: "Bedroom"
     uart_id: uart_bedroom
     supply_temperature: bedroom_supply
+    airflow_curve: { 500: 320, 700: 410, 900: 500 }
     # No energy sensors here: see below.
     airflow: { name: "Bedroom Airflow" }
     thermal_power: { id: bedroom_thermal_power, name: "Bedroom Thermal Power" }

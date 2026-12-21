@@ -88,7 +88,7 @@ def _validate_thermal_power(config):
                 "report the outlet air temperature, so it cannot be derived from the "
                 "status packet"
             )
-        if "airflow_curve" not in config:
+        if not config.get("airflow_curve"):
             raise cv.Invalid(
                 "'thermal_power' needs an 'airflow_curve': the thermal power is the "
                 "airflow times the temperature difference, and the AC does not report "

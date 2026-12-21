@@ -382,7 +382,7 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   // moving air either. The AC reports a fan speed of 0 during defrost and
   // anti-cold-draft pauses while the compressor runs.
   const bool fan_running = (p[2] & STA_POWER) != 0 && p[29] > 0;
-  const float airflow = fan_running ? airflow_at(this->airflow_curve_, (float) p[29] * 10.0f) : 0.0f;
+  const float airflow = airflow_at(this->airflow_curve_, fan_running ? (float) p[29] * 10.0f : 0.0f);
   publish_if_changed(this->airflow_sensor_, airflow);
 
   if (this->thermal_power_sensor_ != nullptr) {
@@ -394,7 +394,7 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
     const bool have_supply = this->supply_temperature_sensor_ != nullptr &&
                              this->supply_temperature_sensor_->has_state() &&
                              !std::isnan(this->supply_temperature_sensor_->state);
-    const bool dry = (p[2] & STA_MODE_MASK) == STA_MODE_DRY;
+    const bool dry = (p[2] & STA_POWER) != 0 && (p[2] & STA_MODE_MASK) == STA_MODE_DRY;
     if (have_supply && !dry && !std::isnan(this->current_temperature))
       value = thermal_power(airflow, this->supply_temperature_sensor_->state, this->current_temperature);
     publish_if_changed(this->thermal_power_sensor_, value);
