@@ -8,6 +8,8 @@
 #ifdef USE_SELECT
 #include "esphome/components/select/select.h"
 #endif
+#include "tcl_ac_energy.h"
+#include "tcl_ac_thermal.h"
 #include <string>
 #include <vector>
 
@@ -26,10 +28,12 @@ static const uint8_t DIR_AC_TO_MCU_2 = 0x00;
 
 static const uint8_t CMD_SET = 0x03;   // MCU→AC set (38 bytes) / AC→MCU status (61 bytes)
 static const uint8_t CMD_POLL = 0x04;  // MCU→AC poll (31 bytes) / AC→MCU status (61 bytes)
+static const uint8_t CMD_ENERGY = 0x0A;  // MCU→AC diagnostics query (9 bytes) / AC→MCU energy (51 bytes)
 
 static const size_t SET_PACKET_SIZE = 38;
 static const size_t POLL_PACKET_SIZE = 31;
 static const size_t STATUS_PAYLOAD_SIZE = 55;
+static const size_t ENERGY_PAYLOAD_SIZE = 45;
 
 static const size_t RX_BUFFER_MAX = 128;       // largest AC response is 61 bytes
 static const uint32_t PACKET_TIMEOUT = 500;    // ms, discard a stale incomplete packet
@@ -37,6 +41,7 @@ static const uint32_t POLL_INTERVAL = 5000;    // ms
 static const uint32_t SET_HOLD_TIME = 3000;    // ms, ignore reported settings after a SET
 static const uint32_t RESPONSE_TIMEOUT = 1000; // ms, the AC normally answers within 350 ms
 static const uint32_t TX_GAP = 100;            // ms of silence after an answer before the next request
+static const uint32_t ENERGY_POLL_INTERVAL = 60000;  // ms, the energy counter latches every 120 s
 static const uint8_t SET_RETRIES = 2;
 
 // ─── SET packet[7] ──────────────────────────────────────────────────────────
@@ -132,6 +137,15 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void set_fan_speed_sensor(sensor::Sensor *s) { fan_speed_sensor_ = s; }
   void set_current_sensor(sensor::Sensor *s) { current_sensor_ = s; }
   void set_voltage_sensor(sensor::Sensor *s) { voltage_sensor_ = s; }
+  void set_energy_sensor(sensor::Sensor *s) { energy_sensor_ = s; }
+  void set_active_power_sensor(sensor::Sensor *s) { active_power_sensor_ = s; }
+  void set_supply_temperature_sensor(sensor::Sensor *s) { supply_temperature_sensor_ = s; }
+  void set_airflow_sensor(sensor::Sensor *s) { airflow_sensor_ = s; }
+  void set_thermal_power_sensor(sensor::Sensor *s) { thermal_power_sensor_ = s; }
+  // The calibration curve: reported fan speed -> volumetric flow, m³/h.
+  void set_airflow_curve(const std::vector<AirflowPoint> &curve) {
+    this->airflow_curve_ = prepare_airflow_curve(curve);
+  }
 
   // Runtime control (callable from lambdas); each call sends a SET packet
   void set_vertical_airflow(AirflowVerticalDirection dir);
@@ -175,6 +189,7 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
 
   void handle_rx_byte_(uint8_t b);
   void parse_status_(const uint8_t *payload);
+  void parse_energy_(const uint8_t *payload);
   void publish_measurements_(const uint8_t *payload);
   void adopt_reported_settings_(const uint8_t *payload);
   void update_current_temperature_();
@@ -211,6 +226,7 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   float indoor_temperature_{NAN};
 
   uint32_t last_poll_{0};
+  uint32_t last_energy_poll_{0};
   uint32_t last_rx_time_{0};
   uint32_t last_tx_{0};
   uint32_t last_set_{0};
@@ -231,6 +247,17 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   sensor::Sensor *fan_speed_sensor_{nullptr};
   sensor::Sensor *current_sensor_{nullptr};
   sensor::Sensor *voltage_sensor_{nullptr};
+  sensor::Sensor *energy_sensor_{nullptr};
+  sensor::Sensor *active_power_sensor_{nullptr};
+  sensor::Sensor *supply_temperature_sensor_{nullptr};
+  sensor::Sensor *airflow_sensor_{nullptr};
+  sensor::Sensor *thermal_power_sensor_{nullptr};
+
+  // Airflow calibration.
+  std::vector<AirflowPoint> airflow_curve_;
+
+  // Last accepted 0x0A reading and the rules that guard what may be published.
+  EnergyState energy_state_{};
 
   std::vector<uint8_t> rx_buffer_;
 };

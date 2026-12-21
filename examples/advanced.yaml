@@ -147,6 +147,25 @@ climate:
       name: "Current"
     voltage:
       name: "Voltage"
+    # Energy sensors, read from the AC's 0x0A diagnostics reply. They cover
+    # the outdoor/compressor unit only; the indoor unit is not included.
+    energy:                  # cumulative kWh
+      name: "AC Energy"
+    active_power:            # outdoor unit, 2-minute average
+      name: "AC Active Power"
+
+    # Airflow and sensible heat flow, for a COP. They need an external
+    # supply (outlet) air temperature sensor and an airflow calibration
+    # curve. See README.md -> "COP".
+    supply_temperature: supply_air
+    airflow_curve:           # reported fan speed -> m³/h
+      600: 380
+      800: 470
+      1000: 560
+    airflow:
+      name: "AC Airflow"
+    thermal_power:
+      name: "AC Thermal Power"
 
     # Callbacks for state changes (optional)
     on_state:
@@ -170,6 +189,20 @@ sensor:
   # Uptime
   - platform: uptime
     name: "AC Uptime"
+
+  # Supply (outlet) air temperature, needed for the AC's thermal_power sensor.
+  # Replace this placeholder with a real sensor in the outlet air stream, for
+  # example a dallas_temp sensor or one fed over MQTT.
+  # If the reading comes over MQTT or from Home Assistant, add a timeout
+  # filter so a source that dies silently does not freeze thermal_power at its
+  # last value:
+  #   filters:
+  #     - timeout: 10min
+  - platform: template
+    id: supply_air
+    name: "AC Supply Air Temperature"
+    accuracy_decimals: 1
+    lambda: "return 38.0;"
 
 # Optional: Text sensors
 text_sensor:

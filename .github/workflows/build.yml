@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        example: [basic, advanced]
+        example: [basic, advanced, multisplit]
     
     steps:
       - name: Checkout repository
@@ -21,7 +21,17 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      
+
+      - name: Unit test the energy decoder
+        run: |
+          c++ -std=c++11 -Wall -o energy_test tests/test_energy_decode.cpp
+          ./energy_test
+
+      - name: Unit test the thermal math
+        run: |
+          c++ -std=c++11 -Wall -Wextra -o thermal_test tests/test_thermal.cpp
+          ./thermal_test
+
       - name: Install ESPHome
         run: |
           pip install esphome

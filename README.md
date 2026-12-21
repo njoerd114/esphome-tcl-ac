@@ -13,7 +13,7 @@ Custom ESPHome component for controlling TCL air conditioners via UART (Realtek 
 - Optional auto louver: points the louver max down when heating and max up when cooling
 - Presets: ECO, Boost (turbo), Sleep, Comfort
 - Health mode, display and beeper control
-- Optional sensors: temperatures, compressor frequency, fan speed, current, voltage
+- Optional sensors: temperatures, compressor frequency, fan speed, current, voltage, energy, active power, airflow, thermal power
 - Settings changed with the IR remote are read back from the AC
 
 ## Hardware Requirements
@@ -173,6 +173,12 @@ climate:
       name: "Current"
     voltage:
       name: "Voltage"
+    # Optional: energy sensors from the AC's 0x0A diagnostics reply.
+    # Outdoor/compressor unit only. See "Energy Sensors" below.
+    energy:
+      name: "AC Energy"
+    active_power:
+      name: "AC Active Power"
 
 # Optional: Status LED
 status_led:
@@ -308,8 +314,399 @@ Set as keys directly under the `climate:` entry, each with a normal sensor confi
 | `fan_speed` | rpm | Raw value x10, inferred |
 | `current` | A | Whole amperes |
 | `voltage` | V | |
+| `energy` | kWh | Cumulative, `total_increasing` |
+| `active_power` | W | 2-minute average |
+| `airflow` | m³/h | From the airflow calibration curve |
+| `thermal_power` | W | Signed sensible heat flow of the indoor unit |
 
 The scaling of `outdoor_coil_temperature`, `discharge_temperature` and `fan_speed` is inferred and has not been cross-checked against a reference instrument.
+
+### Energy Sensors
+
+`energy` and `active_power` come from a different source than the rest: the AC's `0x0A`
+diagnostics reply, which carries a cumulative energy counter and a tick counter that
+advances once every 120 s. They are opt-in — the component only sends the `0x0A` query
+when one of them is configured.
+
+Read them with these caveats in mind:
+
+- **They cover the outdoor/compressor unit only.** The indoor unit's own draw (fan and
+  control board, roughly 35–45 W) is not included. While heating or cooling the
+  compressor dominates, so the total is close; at idle it is roughly half the story.
+- **`active_power` is a 2-minute average, not an instantaneous reading.** It is the
+  average over the last tick. The value is exact; only *when* that interval fell is
+  uncertain, by up to one poll interval.
+- **`energy` is a lifetime counter of the outdoor unit.** It does not advance at all in
+  fan-only mode, and it is only readable while the AC's indoor unit is powered — switch
+  the AC off at the wall and there is no reply.
+- The byte layout of the whole-kWh part is not confirmed against a reference instrument.
+  See [POWER_ANALYSIS.md](POWER_ANALYSIS.md).
+
+If you need the whole appliance, or instantaneous watts, use an external meter: an
+inline energy meter or a clamp. `current` and `voltage` come from the status packet and
+are much coarser — the current is whole amperes, so `voltage × current` reads 0 VA
+below about 0.5 A.
+
+### COP
+
+The component publishes the indoor unit's **airflow** and **thermal power**, so you can
+compose a COP in YAML. It deliberately does not compute one itself — on a multisplit the
+outdoor unit's electricity is shared, which makes a per-unit COP meaningless.
+
+The AC does not report the outlet air temperature, so it comes from an external sensor,
+and the volumetric flow comes from a calibration curve you measure:
+
+```yaml
+climate:
+  - platform: tcl_ac
+    id: my_ac
+    name: "Living Room AC"
+
+    # Supply (outlet) air temperature, in the outlet air stream.
+    # Required for thermal_power; the AC does not report it.
+    supply_temperature: supply_air
+
+    # Airflow calibration: reported fan speed -> m³/h.
+    # The keys are the values the `fan_speed` sensor shows.
+    airflow_curve:
+      600: 380
+      800: 470
+      1000: 560
+
+    airflow:
+      id: my_ac_airflow
+      name: "AC Airflow"
+    thermal_power:
+      id: my_ac_thermal_power
+      name: "AC Thermal Power"
+    active_power:
+      id: my_ac_active_power
+      name: "AC Active Power"
+```
+
+`thermal_power` is signed: **positive is heat delivered to the room, negative is heat
+removed from it**. That means it works in auto mode without needing to know which mode
+the unit picked.
+
+```yaml
+sensor:
+  - platform: template
+    id: ac_cop
+    name: "AC COP"
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: |-
+      if (!isnan(id(my_ac_thermal_power).state) && id(my_ac_active_power).state > 0.0) {
+        return id(my_ac_thermal_power).state / id(my_ac_active_power).state;
+      }
+      return NAN;
+```
+
+For cooling, divide by the magnitude instead: `fabsf(id(my_ac_thermal_power).state)`.
+
+**How accurate is it?** Roughly **±30%**, which makes it a comparator — eco against
+turbo, one unit against another, before against after — not a certified figure:
+
+| input | uncertainty | effect on the thermal power |
+|---|---|---|
+| airflow, if the curve is not calibrated | ±15–25% | ±20% |
+| the temperature difference, ±1 K on a 10 K span | — | ±10% |
+| the electrical side, from the energy counter | ±3–5% | ±5% |
+
+One calibration point against a known reference — a measured airflow, or a reference COP
+at one operating point — is what makes it worth having.
+
+Further caveats:
+
+- **`thermal_power` is unknown (NaN) in dry mode**, where the latent load dominates and
+  air temperature cannot express it. It is also NaN when the supply sensor has no
+  reading.
+- **In cooling only the sensible heat is measured.** The published value is the sensible
+  cooling; the real capacity is higher, so the COP reads high unless latent load is added.
+- **The curve is a calibration, not a constant.** It is per indoor unit, and dirt in the
+  filter changes the fan curve over time.
+- `thermal_power` needs `supply_temperature` and `airflow_curve`; configuring it
+  without them is a configuration error rather than a sensor that quietly stays empty.
+- An `airflow` sensor on its own, without an `airflow_curve`, publishes unknown
+  (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
+- **Give the supply sensor a timeout.** A sensor that goes silent keeps its last
+  value forever, and `thermal_power` would keep publishing numbers computed from a
+  temperature that may be hours old. A timeout filter turns silence into NaN, which
+  the component propagates:
+  ```yaml
+  sensor:
+    - platform: mqtt_subscribe
+      id: supply_air
+      name: "Supply Air"
+      topic: ac/supply_air
+      filters:
+        - timeout: 10min
+  ```
+- **Small readings are noise, not measurements.** The absolute error is
+  `0.335 · flow · δT`, about 80–170 W for a 0.5–1 K temperature error. When the
+  unit is near setpoint, or in fan-only, ΔT is small and the error dominates, so a
+  `thermal_power` near zero means "nothing measurable", not "nothing happening".
+
+#### Wiring the supply-air temperature sensor
+
+The AC does not report the outlet air temperature, so it has to come from a sensor you
+mount yourself. `supply_temperature` takes any ESPHome sensor id. The options and the
+mounting are described below.
+
+**Where it goes: the mixed outlet air, downstream of the indoor coil.**
+
+```
+        ┌───────────────────────────┐
+        │  indoor unit, coil inside │
+        └───────────────────────────┘
+             ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓      outlet jet, the streams have mixed
+              [sensor]               2-5 cm below the louvre, in the jet
+              ↓ ↓ ↓ ↓ ↓ ↓ ↓ ↓
+             (room air)              the return air / room sensor is on the
+                                     other side of the unit — that is the
+                                     temperature the AC already reports
+```
+
+- **Not on the coil, and not on the refrigerant pipes.** The coil temperature is what
+  `indoor_coil_temperature` reports, and it runs well above the air.
+- **Not in the room.** You already have the room temperature; you need the other end of
+  the heat balance.
+- **Not touching the wall, the ceiling or the unit's casing.** Those are at room
+  temperature and will drag the reading towards it.
+- **Not sealed in a closed box.** The sensor needs air moving over it, or it reads the
+  box.
+
+The reference point is the *mixed* jet a few centimetres out, not the air right at the
+coil face: the coil face and the mixed outlet air can differ by several kelvin.
+
+**Sensor options** (all four YAML blocks below are verified against ESPHome 2026.12):
+
+A DS18B20 on a 1-Wire bus. Cheapest, ±0.5 °C. The bare TO-92 package is a poor
+thermal sensor on its own — it picks up radiant heat from the unit's casing and from
+the wall. Keep it **in the airstream but shielded from surfaces**: a small vented
+sleeve around it, or a short piece of sleeving with holes, does that, while still
+letting air move over the element.
+
+```yaml
+one_wire:
+  - platform: gpio
+    id: ow_bus
+    pin: GPIO4
+
+sensor:
+  - platform: dallas_temp
+    id: supply_air
+    name: "Supply Air"
+    one_wire_id: ow_bus
+    resolution: 12
+```
+
+Wiring: three wires (red, black, white), and a **4.7 kΩ pull-up resistor from the data
+line to 3.3 V**. Keep the cable under about 5 m, use twisted or shielded cable, and run
+it away from the UART cable and the mains wiring.
+
+An SHT3x or SHT4x on I2C. Better long-term stability and ±0.2 °C, at the cost of four
+wires and a bus.
+
+```yaml
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+
+sensor:
+  - platform: sht3xd
+    id: sht3xd_device
+    address: 0x44
+    temperature:
+      id: supply_air
+      name: "Supply Air"
+```
+
+Note the two ids: `sht3xd_device` is the device, and the `temperature` entry is the
+sensor you point `supply_temperature` at.
+
+A reading forwarded from somewhere else. If another controller near the unit already has
+a probe in the right place, feed it in over MQTT or from Home Assistant. Note that a
+Shelly's *internal* temperature sensor measures the device, not the air, so it does not
+work for this.
+
+```yaml
+mqtt:
+  broker: 192.168.1.10
+
+sensor:
+  - platform: mqtt_subscribe
+    id: supply_air
+    name: "Supply Air"
+    topic: ac/supply_air
+    filters:
+      - timeout: 10min
+```
+
+```yaml
+sensor:
+  - platform: homeassistant
+    id: supply_air
+    name: "Supply Air"
+    entity_id: sensor.ac_supply_air
+```
+
+**Mains safety.** The indoor unit is mains powered. The sensor wiring is low voltage and
+must stay that way: keep it insulated, keep it away from the mains conductors, and do
+not run it alongside the AC's own wiring. The sensor does not need to go inside the
+unit, so there is no reason to open its wiring compartment. The UART tap to the AC's
+board and the temperature sensor are separate things — the sensor goes to a GPIO of
+your ESP, never to the AC.
+
+**Checking the installation:**
+
+- In heating mode the supply air should read several kelvin **above** the room
+  temperature — as a rule of thumb 10–20 K at load, though that figure is not measured
+  here. In cooling it should read below it.
+- If it reads within about 1 K of the room temperature while heating, the sensor is in
+  the wrong place: too close to the casing or the wall, or in a still pocket.
+- The component uses the external `sensor:` for the room temperature when you configure
+  one, and the AC's own room sensor otherwise. Either is the right reference for the
+  difference, since the heat balance runs between the outlet air and the room air.
+- A 0.5 K error on the supply sensor is 5 % on a 10 K difference, which is why it is
+  worth checking the reading against a reference thermometer in the same airstream once.
+- If the sensor is fed over MQTT or from Home Assistant, give it a **timeout filter**
+  (see the COP caveats above): a source that dies silently would otherwise freeze
+  `thermal_power` at its last value.
+
+### Multisplit
+
+A multisplit with 2 to n indoor units on one outdoor unit is handled by running **one
+`tcl_ac` instance per indoor unit**, each on its own UART. Two arrangements work, and
+both are covered by the same rules.
+
+#### One controller per indoor unit
+
+The usual setup: each indoor unit gets its own ESP with its own configuration.
+
+```yaml
+# The controller of the living room indoor unit
+uart:
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 9600
+  parity: EVEN
+
+climate:
+  - platform: tcl_ac
+    id: living
+    name: "Living Room"
+    supply_temperature: living_supply
+    airflow_curve: { 600: 380, 800: 470, 1000: 560 }
+    airflow: { name: "Living Airflow" }
+    thermal_power: { id: living_thermal_power, name: "Living Thermal Power" }
+```
+
+Every indoor unit needs its **own** outlet air temperature sensor and its **own**
+airflow curve, because indoor units of different sizes have different fans.
+
+**The energy counter belongs to the outdoor unit, so exactly one controller of the
+multisplit may configure `energy` and `active_power`.** Every indoor unit reports the
+same outdoor total, so a controller per unit would publish the same electricity once
+per unit and Home Assistant would count it N times. The other controllers leave those
+two keys out; they then send no `0x0A` query at all.
+
+The component refuses two instances in **one** configuration that both claim the
+counter. Across controllers it cannot know, so choosing one is on you.
+
+#### One controller with several indoor units
+
+An ESP32 has 3 UARTs, so one controller can hold up to three instances. See
+[examples/multisplit.yaml](examples/multisplit.yaml) for the full configuration:
+
+```yaml
+uart:
+  - id: uart_living
+    tx_pin: GPIO17
+    rx_pin: GPIO16
+    baud_rate: 9600
+    parity: EVEN
+  - id: uart_bedroom
+    tx_pin: GPIO22
+    rx_pin: GPIO23
+    baud_rate: 9600
+    parity: EVEN
+
+climate:
+  - platform: tcl_ac
+    id: living
+    name: "Living Room"
+    uart_id: uart_living
+    supply_temperature: living_supply
+    airflow_curve: { 600: 380, 800: 470, 1000: 560 }
+    energy: { name: "AC Energy" }        # the outdoor unit's energy
+    active_power: { id: ac_active_power, name: "AC Active Power" }
+    airflow: { name: "Living Airflow" }
+    thermal_power: { id: living_thermal_power, name: "Living Thermal Power" }
+
+  - platform: tcl_ac
+    id: bedroom
+    name: "Bedroom"
+    uart_id: uart_bedroom
+    supply_temperature: bedroom_supply
+    airflow_curve: { 500: 320, 700: 410, 900: 500 }
+    # No energy sensors here: see above.
+    airflow: { name: "Bedroom Airflow" }
+    thermal_power: { id: bedroom_thermal_power, name: "Bedroom Thermal Power" }
+```
+
+An ESP8266 has 1 UART, so a larger multisplit needs more than one controller.
+
+#### The energy counter is shared
+
+That the counter is the outdoor unit's is inferred from the single-unit captures (it
+tracks compressor load, and does not advance while the indoor fan runs) and has not been
+measured on a multisplit. *To check it:* query `0x0A` from two indoor units on one
+outdoor unit and compare the counters. If they differ, each unit reports its own share
+and every instance should configure the energy sensors; if they are identical, only one
+may.
+
+#### Composing the COP over several controllers
+
+A system COP sums the thermal powers of all indoor units and divides by the shared
+outdoor power. With the units on one controller that is a template sensor in the same
+configuration:
+
+```yaml
+sensor:
+  - platform: template
+    id: ac_cop
+    name: "AC COP"
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: |-
+      const float heat = id(living_thermal_power).state + id(bedroom_thermal_power).state;
+      if (!isnan(heat) && id(ac_active_power).state > 0.0) return heat / id(ac_active_power).state;
+      return NAN;
+```
+
+With one controller per indoor unit the ids live in different configurations and cannot
+be summed in YAML, so the COP is composed in Home Assistant instead:
+
+```yaml
+template:
+  - sensor:
+      name: "AC COP"
+      unit_of_measurement: "%"
+      state: >-
+        {% set living = states('sensor.living_thermal_power') %}
+        {% set bedroom = states('sensor.bedroom_thermal_power') %}
+        {% set power = states('sensor.ac_active_power') %}
+        {% if living in ['unknown', 'unavailable'] or bedroom in ['unknown', 'unavailable'] or power in ['unknown', 'unavailable'] %}
+          {{ none }}
+        {% else %}
+          {% set p = power | float(0) %}
+          {{ ((living | float(0)) + (bedroom | float(0))) / p if p > 0 else none }}
+        {% endif %}
+```
+
+`thermal_power` is signed, so the same expression gives a negative COP while cooling.
+Divide by the magnitude if you want a positive number.
 
 ### Runtime Control from Lambdas
 

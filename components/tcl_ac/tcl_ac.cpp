@@ -17,7 +17,18 @@ static const uint8_t POLL_PACKET[POLL_PACKET_SIZE] = {
 };
 
 static void publish_if_changed(sensor::Sensor *s, float value) {
-  if (s != nullptr && (!s->has_state() || s->get_raw_state() != value))
+  if (s == nullptr)
+    return;
+  if (!s->has_state()) {
+    s->publish_state(value);
+    return;
+  }
+  const float previous = s->get_raw_state();
+  // NaN means "unknown". NaN != NaN, so without this a sensor that cannot be
+  // computed would be republished on every frame.
+  if (std::isnan(previous) && std::isnan(value))
+    return;
+  if (previous != value)
     s->publish_state(value);
 }
 
@@ -65,6 +76,7 @@ void TclAcClimate::setup() {
 
   this->rx_buffer_.reserve(RX_BUFFER_MAX);
   this->last_poll_ = millis() - POLL_INTERVAL;  // poll right away
+  this->last_energy_poll_ = millis() - ENERGY_POLL_INTERVAL;
 
   if (this->sensor_ != nullptr) {
     this->sensor_->add_on_state_callback([this](float state) {
@@ -122,6 +134,14 @@ void TclAcClimate::loop() {
   } else if (now - this->last_poll_ >= POLL_INTERVAL) {
     this->send_packet_(POLL_PACKET, POLL_PACKET_SIZE);
     this->last_poll_ = now;
+  } else if ((this->energy_sensor_ != nullptr || this->active_power_sensor_ != nullptr) &&
+             now - this->last_energy_poll_ >= ENERGY_POLL_INTERVAL) {
+    // Diagnostics query. The reply carries the energy counter; it is only
+    // asked for when one of the energy sensors is configured.
+    uint8_t req[9] = {0xBB, 0x00, 0x01, CMD_ENERGY, 0x03, 0x02, 0x00, 0x05, 0x00};
+    req[8] = this->xor_checksum_(req, 8);
+    this->send_packet_(req, sizeof(req));
+    this->last_energy_poll_ = now;
   }
 }
 
@@ -341,7 +361,9 @@ void TclAcClimate::handle_rx_byte_(uint8_t b) {
   }
   this->awaiting_response_ = false;
   if (pkt[3] == CMD_SET) this->set_in_flight_ = false;
-  if ((pkt[3] == CMD_SET || pkt[3] == CMD_POLL) && pkt[4] == STATUS_PAYLOAD_SIZE) {
+  if (pkt[3] == CMD_ENERGY && pkt[4] == ENERGY_PAYLOAD_SIZE) {
+    this->parse_energy_(pkt + 5);
+  } else if ((pkt[3] == CMD_SET || pkt[3] == CMD_POLL) && pkt[4] == STATUS_PAYLOAD_SIZE) {
     this->parse_status_(pkt + 5);
   } else {
     char hex[format_hex_pretty_size(RX_BUFFER_MAX)];
@@ -392,6 +414,64 @@ void TclAcClimate::publish_measurements_(const uint8_t *p) {
   publish_if_changed(this->fan_speed_sensor_, (float) p[29] * 10.0f);
   publish_if_changed(this->current_sensor_, (float) p[41]);
   publish_if_changed(this->voltage_sensor_, (float) p[40]);
+
+  // Airflow and sensible heat flow, if the user configured them.
+  // A stopped fan moves no air, and a unit that reports itself off is not
+  // moving air either. The AC reports a fan speed of 0 during defrost and
+  // anti-cold-draft pauses while the compressor runs.
+  const bool fan_running = (p[2] & STA_POWER) != 0 && p[29] > 0;
+  const float airflow = airflow_at(this->airflow_curve_, fan_running ? (float) p[29] * 10.0f : 0.0f);
+  publish_if_changed(this->airflow_sensor_, airflow);
+
+  if (this->thermal_power_sensor_ != nullptr) {
+    // The AC does not report the outlet air temperature, so it comes from an
+    // external sensor. Without a reading, or in dry mode where the latent
+    // load dominates and air temperature cannot express it, the value is
+    // unknown rather than zero.
+    float value = NAN;
+    const bool have_supply = this->supply_temperature_sensor_ != nullptr &&
+                             this->supply_temperature_sensor_->has_state() &&
+                             !std::isnan(this->supply_temperature_sensor_->state);
+    const bool dry = (p[2] & STA_POWER) != 0 && (p[2] & STA_MODE_MASK) == STA_MODE_DRY;
+    if (have_supply && !dry && !std::isnan(this->current_temperature))
+      value = thermal_power(airflow, this->supply_temperature_sensor_->state, this->current_temperature);
+    publish_if_changed(this->thermal_power_sensor_, value);
+  }
+}
+
+// The 0x0A reply carries a cumulative energy counter for the outdoor unit and
+// a tick counter that advances once every 120 s. The byte layout is in
+// tcl_ac_energy.h and PROTOCOL.md.
+//
+// What may be published is decided by the tracker in tcl_ac_energy.h: the
+// total never decreases and an implausible jump latches it as untrustworthy.
+void TclAcClimate::parse_energy_(const uint8_t *p) {
+  EnergyReading reading{};
+  if (!decode_energy(p, &reading)) {
+    ESP_LOGW(TAG, "Invalid energy payload");
+    return;
+  }
+
+  const EnergyUpdate update = energy_update(&this->energy_state_, reading);
+  switch (update.action) {
+    case ENERGY_ACTION_NONE:
+      return;  // same tick, nothing accumulated since the last reading
+    case ENERGY_ACTION_REBASELINE:
+      ESP_LOGW(TAG, "Energy counter went backwards, ignoring");
+      return;
+    case ENERGY_ACTION_SUSPECT:
+      // The whole-kWh bytes are unverified locally, so a jump of this size is
+      // most likely the 1 kWh rollover with the wrong byte order. Stop
+      // publishing the total rather than publish a wrong one.
+      ESP_LOGE(TAG, "Implausible energy delta, the counter total is not trustworthy");
+      return;
+    case ENERGY_ACTION_UPDATE:
+      break;
+  }
+
+  if (update.publish_energy)
+    publish_if_changed(this->energy_sensor_, (float) reading.counter * 1e-6f);
+  publish_if_changed(this->active_power_sensor_, update.power_w);
 }
 
 void TclAcClimate::update_current_temperature_() {
