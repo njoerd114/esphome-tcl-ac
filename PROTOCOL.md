@@ -137,6 +137,11 @@ packet[33]  bits 3-5: horizontal swing range 0 off, 1 full, 2 left, 3 centre, 4 
 
 The swing enable bits in packet[10] / packet[11] switch the swinging itself on.
 
+The two are separate: the enable bit says whether the louver sweeps, the range
+bits say how far it sweeps. Both round-trip exactly in the captures of
+2026-12-15, and the enable state comes back in payload[5] (0x40 vertical, 0x20
+horizontal). A louver that rests at a fixed position needs the range bits at 0.
+
 ### Example
 
 Heat, 24 °C, fan auto, louvers max down / max right, beeper off:

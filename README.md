@@ -9,6 +9,8 @@ Custom ESPHome component for controlling TCL air conditioners via UART (Realtek 
 - Fan modes: Auto, Quiet, Low, Middle, Medium, High, Focus
 - Temperature control: 16°C - 31°C in 1°C steps
 - Swing control: Vertical, Horizontal, Both
+- Louver selects for the fixed vertical and horizontal positions and for the swing ranges
+- Optional auto louver: points the louver max down when heating and max up when cooling
 - Presets: ECO, Boost (turbo), Sleep, Comfort
 - Health mode, display and beeper control
 - Optional sensors: temperatures, compressor frequency, fan speed, current, voltage, energy, active power, airflow, thermal power
@@ -143,6 +145,11 @@ climate:
     # Default: max_right (most common in logs - 60%)
     horizontal_direction: "max_right"
 
+    # Optional: point the louver max down when heating and max up when cooling
+    # auto_louver:
+    #   heat_position: max_down   # max_up, up, center, down, max_down (default: max_down)
+    #   cool_position: max_up     # max_up, up, center, down, max_down (default: max_up)
+
     # Optional external room sensor (preferred for current_temperature).
     # If it is unavailable, the AC's own indoor sensor is used.
     # sensor: room_temperature
@@ -180,6 +187,72 @@ status_led:
     inverted: true
 ```
 
+### Auto Louver
+
+The louver can follow the mode: max down when heating, max up when cooling. This
+is off by default and enabled with the `auto_louver` key:
+
+```yaml
+climate:
+  - platform: tcl_ac
+    id: my_ac
+    name: "Living Room AC"
+    auto_louver:
+      heat_position: max_down   # max_up, up, center, down, max_down (default: max_down)
+      cool_position: max_up     # max_up, up, center, down, max_down (default: max_up)
+```
+
+`auto_louver: true` enables the rule with those defaults.
+
+How it behaves:
+
+- The rule runs when the mode changes to heat or cool, not on every packet. A
+  position picked by hand therefore survives until the mode changes again.
+- It also runs when the mode is changed at the AC with the IR remote.
+- The vertical swing is switched off with it, otherwise the louver would keep
+  swinging and never rest at the position. The horizontal swing is left alone.
+- The position is sent in the same SET packet as the mode, so no extra traffic.
+- Modes other than heat and cool (off, dry, fan, auto) leave the louver alone.
+- The AC has the last word: the position is read back like every other setting,
+  so the entity shows where the louver really is.
+
+### Louver Selects
+
+The ESPHome climate abstraction has no fixed airflow direction. Its swing modes
+only say whether the louver sweeps, so the positions get their own `select`
+entities:
+
+```yaml
+select:
+  - platform: tcl_ac
+    climate_id: my_ac          # the id of the climate entry
+    vertical_position:
+      name: "AC Louver Vertical"
+    horizontal_position:
+      name: "AC Louver Horizontal"
+    vertical_swing:
+      name: "AC Vertical Swing"
+    horizontal_swing:
+      name: "AC Horizontal Swing"
+```
+
+Every key is optional, so you can expose only the ones you want. The options are:
+
+| Entity | Options |
+|--------|---------|
+| `vertical_position` | Last, Max Up, Up, Center, Down, Max Down |
+| `horizontal_position` | Last, Max Left, Left, Center, Right, Max Right |
+| `vertical_swing` | Off, Up/Down, Upper Half, Lower Half |
+| `horizontal_swing` | Off, Left/Right, Left Side, Center, Right Side |
+
+The state comes from the AC, so a change with the IR remote shows up in Home
+Assistant as well.
+
+The swing of the AC has two parts: the swing mode of the climate entity says
+whether the louver sweeps, the `vertical_swing` and `horizontal_swing` selects
+say how far it sweeps. To sweep in a range, set the swing mode of the climate
+entity and the range in the select.
+
 ## Usage in Home Assistant
 
 Once configured, the AC will appear as a Climate entity in Home Assistant with the following controls:
@@ -211,6 +284,15 @@ Turbo, eco, sleep, comfort, display, health mode and the louver positions are re
 - **Vertical**: Vertical swing only
 - **Horizontal**: Horizontal swing only
 - **Both**: Both directions swing
+
+The swing range (full, upper half, lower half, left side, ...) is a separate
+setting of the AC and lives in the louver selects, not in the climate entity.
+
+### Louver Position
+
+The fixed louver positions are select entities, see
+[Louver Selects](#louver-selects). `Down`/`Max Down` blow towards the floor,
+`Up`/`Max Up` towards the ceiling.
 
 ### Temperature
 - Range: 16°C - 31°C
@@ -680,6 +762,7 @@ esphome-tcl-ac/
 │   └── tcl_ac/
 │       ├── __init__.py       # Component setup and configuration
 │       ├── climate.py        # Climate platform integration
+│       ├── select.py         # Select platform for the louvers
 │       ├── tcl_ac.h          # C++ header with protocol constants
 │       └── tcl_ac.cpp        # C++ implementation
 ├── captures/                 # JSON-lines UART captures (2026-12-15)
