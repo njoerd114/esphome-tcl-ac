@@ -2,6 +2,8 @@
 
 The climate entity covers mode, target temperature, fan mode, swing and the presets (none, eco, boost, sleep, comfort). Everything else is reached through methods on the component, called from ESPHome lambdas. Usually these are wrapped in template switches and selects, which show up as normal entities in Home Assistant. See `examples/advanced.yaml` for a complete configuration.
 
+The louvers have a select platform of their own, because the climate abstraction has no fixed airflow direction. See [Louver selects](#louver-selects) below.
+
 The ESPHome API services of earlier versions (`set_eco_mode`, `set_turbo_mode`, `set_quiet_mode`, `set_vertical_swing_direction`, `set_horizontal_swing_direction`) and the matching C++ methods have been removed. Use the presets and fan modes of the climate entity instead (see CHANGELOG.md).
 
 ## Methods
@@ -39,6 +41,23 @@ switch:
 Do not set `optimistic`; the `lambda` provides the state.
 
 ## Example: select that reflects the real state
+
+The louvers have their own select platform, so a template select is not needed:
+
+```yaml
+select:
+  - platform: tcl_ac
+    climate_id: my_tcl_ac
+    vertical_position:
+      name: "AC Vertical Position"
+    horizontal_position:
+      name: "AC Horizontal Position"
+```
+
+Every key is optional. The state comes from the AC, so a change with the IR
+remote shows up in the entity as well.
+
+If you need a select for something else, a template select works too:
 
 ```yaml
 select:
@@ -91,7 +110,26 @@ automation:
           fan_mode: quiet
 ```
 
-Display and louver positions are controlled through the template entities from `examples/advanced.yaml` (`switch.ac_display`, `select.ac_vertical_position`, and so on).
+Display and louver positions are controlled through the entities from `examples/advanced.yaml` (`switch.ac_display`, `select.ac_vertical_position`, and so on).
+
+## Louver selects
+
+The ESPHome climate abstraction has no fixed airflow direction: `ClimateTraits`
+knows modes, fan modes, presets and swing modes (off, vertical, horizontal,
+both), and nothing else. `ClimateCall` has no setter for a direction either. The
+swing mode only says whether the louver sweeps, not where it rests. A fixed
+louver position therefore needs a select of its own, which is what the `tcl_ac`
+select platform provides.
+
+| Key | Options | Method behind it |
+|-----|---------|-------------------|
+| `vertical_position` | Last, Max Up, Up, Center, Down, Max Down | `set_vertical_airflow` |
+| `horizontal_position` | Last, Max Left, Left, Center, Right, Max Right | `set_horizontal_airflow` |
+| `vertical_swing` | Off, Up/Down, Upper Half, Lower Half | `set_vertical_swing` |
+| `horizontal_swing` | Off, Left/Right, Left Side, Center, Right Side | `set_horizontal_swing` |
+
+The option order is the order of the C++ enums, so the index of an option is the
+enum value that goes to the AC.
 
 ## send_raw (debug only)
 

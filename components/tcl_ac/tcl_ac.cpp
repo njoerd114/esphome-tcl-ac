@@ -21,6 +21,27 @@ static void publish_if_changed(sensor::Sensor *s, float value) {
     s->publish_state(value);
 }
 
+static const char *vertical_airflow_name(AirflowVerticalDirection dir) {
+  switch (dir) {
+    case AirflowVerticalDirection::LAST: return "last";
+    case AirflowVerticalDirection::MAX_UP: return "max up";
+    case AirflowVerticalDirection::UP: return "up";
+    case AirflowVerticalDirection::CENTER: return "center";
+    case AirflowVerticalDirection::DOWN: return "down";
+    case AirflowVerticalDirection::MAX_DOWN: return "max down";
+  }
+  return "unknown";
+}
+
+#ifdef USE_SELECT
+// Number of options in the louver selects. The option order matches the enums,
+// so the index of an option is the enum value (see select.py).
+static const uint8_t VERTICAL_POSITION_OPTIONS = 6;
+static const uint8_t HORIZONTAL_POSITION_OPTIONS = 6;
+static const uint8_t VERTICAL_SWING_OPTIONS = 4;
+static const uint8_t HORIZONTAL_SWING_OPTIONS = 5;
+#endif
+
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
 void TclAcClimate::setup() {
@@ -108,6 +129,11 @@ void TclAcClimate::dump_config() {
   ESP_LOGCONFIG(TAG, "TCL AC Climate:");
   ESP_LOGCONFIG(TAG, "  Beeper: %s", ONOFF(this->beeper_state_));
   ESP_LOGCONFIG(TAG, "  External room sensor: %s", YESNO(this->sensor_ != nullptr));
+  ESP_LOGCONFIG(TAG, "  Auto louver: %s", ONOFF(this->auto_louver_));
+  if (this->auto_louver_) {
+    ESP_LOGCONFIG(TAG, "    Heating: %s", vertical_airflow_name(this->auto_louver_heat_));
+    ESP_LOGCONFIG(TAG, "    Cooling: %s", vertical_airflow_name(this->auto_louver_cool_));
+  }
 }
 
 // ─── Climate interface ──────────────────────────────────────────────────────
@@ -157,8 +183,16 @@ void TclAcClimate::control(const climate::ClimateCall &call) {
     ESP_LOGW(TAG, "No status from the AC yet, command ignored");
     return;
   }
-  if (call.get_mode().has_value())
-    this->mode = *call.get_mode();
+  if (call.get_mode().has_value()) {
+    climate::ClimateMode new_mode = *call.get_mode();
+    bool mode_changed = new_mode != this->mode;
+    this->mode = new_mode;
+    // The louver rule runs on a mode change only, so a position picked by hand
+    // stays until the mode changes again. A swing mode in the same command is
+    // applied below and wins over the rule.
+    if (mode_changed)
+      this->apply_auto_louver_(new_mode);
+  }
   if (call.get_target_temperature().has_value())
     this->target_temperature = *call.get_target_temperature();
   if (call.get_fan_mode().has_value())
@@ -333,6 +367,10 @@ void TclAcClimate::parse_status_(const uint8_t *p) {
   if (!settling) this->adopt_reported_settings_(p);
   this->status_received_ = true;
 
+  // The mode can also change at the AC (IR remote); the louver rule follows
+  if (!settling && prev_mode != this->mode && this->apply_auto_louver_(this->mode))
+    this->send_set_();
+
   bool current_changed = std::isnan(prev_current) != std::isnan(this->current_temperature) ||
                          (!std::isnan(prev_current) && fabsf(prev_current - this->current_temperature) >= 0.05f);
   if (current_changed || prev_mode != this->mode || prev_target != this->target_temperature ||
@@ -371,6 +409,9 @@ void TclAcClimate::adopt_reported_settings_(const uint8_t *p) {
   this->vertical_swing_ = static_cast<VerticalSwingDirection>((p[46] >> 3) & 0x03);
   this->horizontal_airflow_ = static_cast<AirflowHorizontalDirection>(p[47] & 0x07);
   this->horizontal_swing_ = static_cast<HorizontalSwingDirection>((p[47] >> 3) & 0x07);
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
 
   if (!(p[2] & STA_POWER)) {
     // While off the AC clears or freezes the remaining flags; keep ours for the next start
@@ -425,21 +466,33 @@ void TclAcClimate::adopt_reported_settings_(const uint8_t *p) {
 
 void TclAcClimate::set_vertical_airflow(AirflowVerticalDirection dir) {
   this->vertical_airflow_ = dir;
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
   this->send_set_();
 }
 
 void TclAcClimate::set_horizontal_airflow(AirflowHorizontalDirection dir) {
   this->horizontal_airflow_ = dir;
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
   this->send_set_();
 }
 
 void TclAcClimate::set_vertical_swing(VerticalSwingDirection dir) {
   this->vertical_swing_ = dir;
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
   this->send_set_();
 }
 
 void TclAcClimate::set_horizontal_swing(HorizontalSwingDirection dir) {
   this->horizontal_swing_ = dir;
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
   this->send_set_();
 }
 
@@ -457,6 +510,54 @@ void TclAcClimate::set_health_mode(bool enabled) {
   this->health_mode_ = enabled;
   this->send_set_();
 }
+
+// ─── Louver rule and selects ───────────────────────────────────────────────
+
+// Points the vertical louver max down when heating and max up when cooling. It
+// runs on every mode change, so a position picked by hand survives until the
+// mode changes again.
+bool TclAcClimate::apply_auto_louver_(climate::ClimateMode mode) {
+  if (!this->auto_louver_)
+    return false;
+
+  AirflowVerticalDirection target;
+  switch (mode) {
+    case climate::CLIMATE_MODE_HEAT: target = this->auto_louver_heat_; break;
+    case climate::CLIMATE_MODE_COOL: target = this->auto_louver_cool_; break;
+    default: return false;
+  }
+
+  this->vertical_airflow_ = target;
+  // Park the louver: a swing range would move it away from the position again
+  this->vertical_swing_ = VerticalSwingDirection::OFF;
+  if (this->swing_mode == climate::CLIMATE_SWING_VERTICAL) {
+    this->swing_mode = climate::CLIMATE_SWING_OFF;
+  } else if (this->swing_mode == climate::CLIMATE_SWING_BOTH) {
+    this->swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  }
+#ifdef USE_SELECT
+  this->publish_louver_selects_();
+#endif
+  ESP_LOGI(TAG, "Auto louver: %s", vertical_airflow_name(target));
+  return true;
+}
+
+#ifdef USE_SELECT
+void TclAcClimate::publish_louver_selects_() {
+  auto publish = [](select::Select *sel, uint8_t value, uint8_t count) {
+    // The AC can report a position that is not in the option list
+    if (sel == nullptr || value >= count)
+      return;
+    if (sel->has_state() && sel->active_index().value_or(0) == value)
+      return;
+    sel->publish_state(static_cast<size_t>(value));
+  };
+  publish(this->vertical_position_select_, static_cast<uint8_t>(this->vertical_airflow_), VERTICAL_POSITION_OPTIONS);
+  publish(this->horizontal_position_select_, static_cast<uint8_t>(this->horizontal_airflow_), HORIZONTAL_POSITION_OPTIONS);
+  publish(this->vertical_swing_select_, static_cast<uint8_t>(this->vertical_swing_), VERTICAL_SWING_OPTIONS);
+  publish(this->horizontal_swing_select_, static_cast<uint8_t>(this->horizontal_swing_), HORIZONTAL_SWING_OPTIONS);
+}
+#endif
 
 }  // namespace tcl_ac
 }  // namespace esphome

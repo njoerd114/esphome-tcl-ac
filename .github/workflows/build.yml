@@ -39,8 +39,9 @@ jobs:
           sed -i 's/!secret web_password/"webpass"/g' test-${{ matrix.example }}.yaml
           sed -i 's/!secret fallback_password/"fallback"/g' test-${{ matrix.example }}.yaml
           
-          # Use the current commit for testing the component
-          sed -i 's|github://Kannix2005/esphome-tcl-ac|github://Kannix2005/esphome-tcl-ac@${{ github.sha }}|g' test-${{ matrix.example }}.yaml
+          # Test the component from this checkout, so a pull request is checked
+          # against its own code and not against the published one
+          sed -i 's|source: github://Kannix2005/esphome-tcl-ac|source:\n      type: local\n      path: components|g' test-${{ matrix.example }}.yaml
           
           # Validate configuration
           esphome config test-${{ matrix.example }}.yaml

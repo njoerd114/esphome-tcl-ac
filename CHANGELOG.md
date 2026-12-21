@@ -102,6 +102,13 @@ Rewrite of the component. Breaking: several C++ methods were removed.
 
 ## [Unreleased]
 
+### Added
+- `auto_louver` on the climate entry: points the vertical louver max down when heating and max up when cooling. The rule runs when the mode changes to heat or cool, also when the mode is changed at the AC with the IR remote, and it switches the vertical swing off so the louver rests at the position. The positions are configurable (`heat_position`, `cool_position`).
+- Select platform for the louvers (`select: - platform: tcl_ac`): `vertical_position`, `horizontal_position`, `vertical_swing` and `horizontal_swing`. The state comes from the AC, so a change with the IR remote shows up in Home Assistant. The ESPHome climate abstraction has no fixed airflow direction, its swing modes only say whether the louver sweeps.
+
+### Changed
+- `examples/advanced.yaml` uses the new select platform instead of template selects. The template selects still work.
+
 ### Planned Features
 - Timer control (if position can be identified)
 - Generator mode (if found through additional hardware testing)

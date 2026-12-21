@@ -66,10 +66,13 @@ climate:
   - platform: tcl_ac
     id: my_ac
     name: "Air Conditioner"
-    
+
     # Optional: Configure default settings
     beeper: true      # Enable beep sound
     display: true     # Enable display
+
+    # Optional: point the louver max down when heating and max up when cooling
+    # auto_louver: true
 
 # Optional: Template Switches for advanced control
 switch:

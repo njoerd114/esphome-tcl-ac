@@ -10,6 +10,7 @@ esphome-tcl-ac/
 │   └── tcl_ac/
 │       ├── __init__.py            # Namespace and config keys
 │       ├── climate.py             # Climate platform and optional sensors
+│       ├── select.py              # Select platform for the louvers
 │       ├── tcl_ac.h               # C++ header with protocol constants
 │       └── tcl_ac.cpp             # C++ implementation
 ├── captures/                      # JSON-lines UART captures (2026-12-15)
@@ -43,7 +44,13 @@ esphome-tcl-ac/
 
 Through methods on the component (see API_SERVICES.md): vertical and horizontal louver position, vertical and horizontal swing zones, display, health mode, beeper.
 
+The louvers also have a select platform of their own, because the ESPHome climate abstraction has no fixed airflow direction: `vertical_position`, `horizontal_position`, `vertical_swing` and `horizontal_swing` (see README.md).
+
 Turbo, eco, sleep, comfort, display, health mode and louver positions are read back from the AC, so changes made with the IR remote show up. Only the beeper is write-only.
+
+## Auto Louver
+
+Optional `auto_louver` on the climate entry: points the vertical louver max down when heating and max up when cooling. The rule runs when the mode changes to heat or cool, also when the mode is changed at the AC with the IR remote, and it switches the vertical swing off so the louver rests at the position.
 
 ## Optional Sensors
 

@@ -1,9 +1,13 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/uart/uart.h"
+#ifdef USE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 #include <string>
 #include <vector>
 
@@ -115,6 +119,9 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void set_display_enabled(bool enabled) { display_state_ = enabled; }
   void set_vertical_direction(uint8_t dir) { vertical_direction_ = dir; }
   void set_horizontal_direction(uint8_t dir) { horizontal_direction_ = dir; }
+  void set_auto_louver(bool enabled) { auto_louver_ = enabled; }
+  void set_auto_louver_heat(uint8_t dir) { auto_louver_heat_ = static_cast<AirflowVerticalDirection>(dir); }
+  void set_auto_louver_cool(uint8_t dir) { auto_louver_cool_ = static_cast<AirflowVerticalDirection>(dir); }
   void set_sensor(sensor::Sensor *sensor) { sensor_ = sensor; }
   void set_indoor_temperature_sensor(sensor::Sensor *s) { indoor_temperature_sensor_ = s; }
   void set_indoor_coil_temperature_sensor(sensor::Sensor *s) { indoor_coil_temperature_sensor_ = s; }
@@ -149,6 +156,15 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
 
   climate::ClimateTraits traits() override;
 
+#ifdef USE_SELECT
+  // Louver selects. The hub keeps the pointers and publishes the state the AC
+  // reports back, so a change with the IR remote shows up in the entity.
+  SUB_SELECT(vertical_position)
+  SUB_SELECT(horizontal_position)
+  SUB_SELECT(vertical_swing)
+  SUB_SELECT(horizontal_swing)
+#endif
+
  protected:
   void control(const climate::ClimateCall &call) override;
 
@@ -163,8 +179,21 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void adopt_reported_settings_(const uint8_t *payload);
   void update_current_temperature_();
 
+  // Points the vertical louver max down when heating and max up when cooling.
+  // Returns false when the rule does not apply to the given mode.
+  bool apply_auto_louver_(climate::ClimateMode mode);
+
+#ifdef USE_SELECT
+  void publish_louver_selects_();
+#endif
+
   uint8_t vertical_direction_{5};
   uint8_t horizontal_direction_{5};
+
+  // Auto louver rule, off unless it is configured
+  bool auto_louver_{false};
+  AirflowVerticalDirection auto_louver_heat_{AirflowVerticalDirection::MAX_DOWN};
+  AirflowVerticalDirection auto_louver_cool_{AirflowVerticalDirection::MAX_UP};
 
   // Settings. Mirrors what the AC reports, except the beeper, which is write-only.
   bool beeper_state_{true};
