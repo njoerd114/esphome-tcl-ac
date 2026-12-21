@@ -8,6 +8,8 @@ from esphome.components import climate, uart
 
 CODEOWNERS = ["@Kannix2005"]
 
+DOMAIN = "tcl_ac"
+
 # Component namespace
 tcl_ac_ns = cg.esphome_ns.namespace("tcl_ac")
 TclAcClimate = tcl_ac_ns.class_("TclAcClimate", climate.Climate, cg.Component, uart.UARTDevice)

@@ -24,13 +24,22 @@ from esphome.const import (
     UNIT_VOLT,
     UNIT_WATT,
 )
+import esphome.final_validate as fv
 
 CODEOWNERS = ["@Kannix2005"]
 DEPENDENCIES = ["uart"]
 AUTO_LOAD = ["sensor"]
 
 # Import from parent component
-from . import tcl_ac_ns, TclAcClimate, CONF_BEEPER, CONF_DISPLAY, CONF_VERTICAL_DIRECTION, CONF_HORIZONTAL_DIRECTION
+from . import (
+    tcl_ac_ns,
+    TclAcClimate,
+    DOMAIN,
+    CONF_BEEPER,
+    CONF_DISPLAY,
+    CONF_VERTICAL_DIRECTION,
+    CONF_HORIZONTAL_DIRECTION,
+)
 
 
 
@@ -95,6 +104,34 @@ def _validate_thermal_power(config):
                 "the airflow either"
             )
     return config
+
+
+def _validate_shared_energy(config):
+    """Only one instance may own the outdoor unit's energy counter.
+
+    The counter is the outdoor unit's, and every indoor unit on a multisplit
+    reports the same total, so two instances publishing it would count the same
+    electricity twice. This catches the mistake within one configuration; across
+    controllers it is on the user to pick one (see README.md, Multisplit).
+    """
+    if "energy" not in config and "active_power" not in config:
+        return config
+    owners = [
+        entry
+        for entry in fv.platform_entries(domain="climate", platform=DOMAIN)
+        if "energy" in entry or "active_power" in entry
+    ]
+    if len(owners) > 1:
+        raise cv.Invalid(
+            "Only one tcl_ac instance may configure 'energy' and 'active_power': "
+            "the counter belongs to the outdoor unit and every indoor unit on a "
+            "multisplit reports the same total. See README.md, Multisplit.",
+            path=["energy" if "energy" in config else "active_power"],
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _validate_shared_energy
 
 # Climate platform schema (ESPHome 2026+ renamed CLIMATE_SCHEMA to _CLIMATE_SCHEMA)
 _BASE_SCHEMA = getattr(climate, "CLIMATE_SCHEMA", None) or getattr(climate, "_CLIMATE_SCHEMA")

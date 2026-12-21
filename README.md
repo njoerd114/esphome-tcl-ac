@@ -495,7 +495,47 @@ your ESP, never to the AC.
 ### Multisplit
 
 A multisplit with 2 to n indoor units on one outdoor unit is handled by running **one
-`tcl_ac` instance per indoor unit**, each on its own UART:
+`tcl_ac` instance per indoor unit**, each on its own UART. Two arrangements work, and
+both are covered by the same rules.
+
+#### One controller per indoor unit
+
+The usual setup: each indoor unit gets its own ESP with its own configuration.
+
+```yaml
+# The controller of the living room indoor unit
+uart:
+  tx_pin: GPIO17
+  rx_pin: GPIO16
+  baud_rate: 9600
+  parity: EVEN
+
+climate:
+  - platform: tcl_ac
+    id: living
+    name: "Living Room"
+    supply_temperature: living_supply
+    airflow_curve: { 600: 380, 800: 470, 1000: 560 }
+    airflow: { name: "Living Airflow" }
+    thermal_power: { id: living_thermal_power, name: "Living Thermal Power" }
+```
+
+Every indoor unit needs its **own** outlet air temperature sensor and its **own**
+airflow curve, because indoor units of different sizes have different fans.
+
+**The energy counter belongs to the outdoor unit, so exactly one controller of the
+multisplit may configure `energy` and `active_power`.** Every indoor unit reports the
+same outdoor total, so a controller per unit would publish the same electricity once
+per unit and Home Assistant would count it N times. The other controllers leave those
+two keys out; they then send no `0x0A` query at all.
+
+The component refuses two instances in **one** configuration that both claim the
+counter. Across controllers it cannot know, so choosing one is on you.
+
+#### One controller with several indoor units
+
+An ESP32 has 3 UARTs, so one controller can hold up to three instances. See
+[examples/multisplit.yaml](examples/multisplit.yaml) for the full configuration:
 
 ```yaml
 uart:
@@ -509,19 +549,6 @@ uart:
     rx_pin: GPIO23
     baud_rate: 9600
     parity: EVEN
-
-sensor:
-  # Each indoor unit needs its own outlet air temperature sensor.
-  - platform: template
-    id: living_supply
-    name: "Living Supply Air"
-    accuracy_decimals: 1
-    lambda: "return 38.0;"
-  - platform: template
-    id: bedroom_supply
-    name: "Bedroom Supply Air"
-    accuracy_decimals: 1
-    lambda: "return 33.0;"
 
 climate:
   - platform: tcl_ac
@@ -541,30 +568,63 @@ climate:
     uart_id: uart_bedroom
     supply_temperature: bedroom_supply
     airflow_curve: { 500: 320, 700: 410, 900: 500 }
-    # No energy sensors here: see below.
+    # No energy sensors here: see above.
     airflow: { name: "Bedroom Airflow" }
     thermal_power: { id: bedroom_thermal_power, name: "Bedroom Thermal Power" }
 ```
 
-**The energy counter belongs to the outdoor unit**, so **only one instance may configure
-`energy` and `active_power`** — otherwise the same total is counted twice. This is
-inferred from the single-unit captures (the counter tracks compressor load, and does not
-advance while the indoor fan runs) and has not been measured on a multisplit. *To check
-it:* query `0x0A` from two indoor units on one outdoor unit and compare the counters. If
-they differ, each unit reports its own share and every instance should configure the
-energy sensors; if they are identical, only one may.
+An ESP8266 has 1 UART, so a larger multisplit needs more than one controller.
 
-A system COP then sums the thermal powers over the shared outdoor power:
+#### The energy counter is shared
+
+That the counter is the outdoor unit's is inferred from the single-unit captures (it
+tracks compressor load, and does not advance while the indoor fan runs) and has not been
+measured on a multisplit. *To check it:* query `0x0A` from two indoor units on one
+outdoor unit and compare the counters. If they differ, each unit reports its own share
+and every instance should configure the energy sensors; if they are identical, only one
+may.
+
+#### Composing the COP over several controllers
+
+A system COP sums the thermal powers of all indoor units and divides by the shared
+outdoor power. With the units on one controller that is a template sensor in the same
+configuration:
 
 ```yaml
+sensor:
+  - platform: template
+    id: ac_cop
+    name: "AC COP"
+    accuracy_decimals: 2
+    update_interval: 60s
     lambda: |-
       const float heat = id(living_thermal_power).state + id(bedroom_thermal_power).state;
       if (!isnan(heat) && id(ac_active_power).state > 0.0) return heat / id(ac_active_power).state;
       return NAN;
 ```
 
-An ESP32 has 3 UARTs, an ESP8266 has 1 — a larger multisplit needs more than one
-controller.
+With one controller per indoor unit the ids live in different configurations and cannot
+be summed in YAML, so the COP is composed in Home Assistant instead:
+
+```yaml
+template:
+  - sensor:
+      name: "AC COP"
+      unit_of_measurement: "%"
+      state: >-
+        {% set living = states('sensor.living_thermal_power') %}
+        {% set bedroom = states('sensor.bedroom_thermal_power') %}
+        {% set power = states('sensor.ac_active_power') %}
+        {% if living in ['unknown', 'unavailable'] or bedroom in ['unknown', 'unavailable'] or power in ['unknown', 'unavailable'] %}
+          {{ none }}
+        {% else %}
+          {% set p = power | float(0) %}
+          {{ ((living | float(0)) + (bedroom | float(0))) / p if p > 0 else none }}
+        {% endif %}
+```
+
+`thermal_power` is signed, so the same expression gives a negative COP while cooling.
+Divide by the magnitude if you want a positive number.
 
 ### Runtime Control from Lambdas
 

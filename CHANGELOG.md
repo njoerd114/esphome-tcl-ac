@@ -17,7 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   temperature, which the AC does not report.
 - A host unit test for the airflow curve and the thermal power formula
   (`tests/test_thermal.cpp`), run in CI.
+- A configuration error when two instances in **one** configuration both configure
+  `energy` / `active_power`: the counter is the outdoor unit's, so the same
+  electricity would be counted twice.
+- `examples/multisplit.yaml`: two indoor units on one outdoor unit, each an
+  instance on its own UART, compiled in CI.
 - Documentation for the COP recipe, its accuracy, and the multisplit arrangement.
+  It now covers the usual arrangement of **one controller per indoor unit**,
+  which controller owns the shared energy counter, and how to compose the COP
+  over several controllers in Home Assistant.
 - Documentation for wiring the supply-air temperature sensor: where to mount it
   (the mixed outlet jet, not the coil and not the room), four sensor options with
   verified YAML, the mains-safety points, and how to check the installation.
