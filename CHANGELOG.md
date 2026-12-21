@@ -5,6 +5,57 @@ All notable changes to the ESPHome TCL AC component will be documented in this f
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-20
+
+### Added
+- Optional sensors `airflow` (m³/h) and `thermal_power` (W) for a COP.
+  - `airflow` comes from an `airflow_curve` in the config (reported fan speed →
+    m³/h) and the fan speed the AC reports.
+  - `thermal_power` is the indoor unit's sensible heat flow, signed: positive is
+    heat delivered to the room, negative is heat removed from it.
+- A `supply_temperature` config option: an external sensor for the outlet air
+  temperature, which the AC does not report.
+- A host unit test for the airflow curve and the thermal power formula
+  (`tests/test_thermal.cpp`), run in CI.
+- Documentation for the COP recipe, its accuracy, and the multisplit arrangement.
+- Documentation for wiring the supply-air temperature sensor: where to mount it
+  (the mixed outlet jet, not the coil and not the room), four sensor options with
+  verified YAML, the mains-safety points, and how to check the installation.
+
+### Changed
+- `PROTOCOL.md`: `payload[29]` is now documented as a **continuous actual fan
+  speed**, not the commanded step. Within one commanded step it takes many values,
+  which is what makes a single airflow calibration curve work in every mode
+  including auto.
+
+### Known limitations
+- A COP computed from these sensors is roughly ±30%. The airflow curve is a
+  calibration the user has to measure, and it drifts with filter loading. It is a
+  comparator, not a certified figure.
+- `thermal_power` is unknown (NaN) in dry mode, where the latent load dominates
+  and air temperature cannot express it, and while the supply sensor has no
+  reading.
+- In cooling only the sensible heat is measured, so the COP reads high unless
+  latent load is added.
+- `thermal_power` requires `supply_temperature` and `airflow_curve`; configuring it
+  without them is a configuration error rather than a sensor that quietly stays
+  empty.
+- An `airflow` sensor configured without an `airflow_curve` publishes unknown
+  (NaN) rather than 0 m³/h — no calibration is not the same as no airflow.
+- A reported fan speed of 0 means the fan is stopped, and the airflow is then 0. The
+  AC reports 0 during defrost and anti-cold-draft pauses while the compressor runs,
+  and whenever the unit is off, so this state is common rather than exceptional.
+  Previously the value fell through to the lowest point of the airflow curve, which
+  invented a large airflow and a phantom thermal power in 28 % of the recorded
+  frames.
+- Give the supply-air sensor a timeout filter (for example `- timeout: 10min`). A
+  sensor that goes silent keeps its last value, which would otherwise freeze
+  `thermal_power` at a number computed from a stale temperature.
+- On a multisplit the energy counter belongs to the outdoor unit, so only one
+  instance may configure `energy` and `active_power`. That the units share the
+  counter is inferred from the single-unit captures and has not been measured on
+  a multisplit; README.md gives the test.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added

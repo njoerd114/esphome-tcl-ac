@@ -5,6 +5,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/uart/uart.h"
 #include "tcl_ac_energy.h"
+#include "tcl_ac_thermal.h"
 #include <string>
 #include <vector>
 
@@ -131,6 +132,13 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   void set_voltage_sensor(sensor::Sensor *s) { voltage_sensor_ = s; }
   void set_energy_sensor(sensor::Sensor *s) { energy_sensor_ = s; }
   void set_active_power_sensor(sensor::Sensor *s) { active_power_sensor_ = s; }
+  void set_supply_temperature_sensor(sensor::Sensor *s) { supply_temperature_sensor_ = s; }
+  void set_airflow_sensor(sensor::Sensor *s) { airflow_sensor_ = s; }
+  void set_thermal_power_sensor(sensor::Sensor *s) { thermal_power_sensor_ = s; }
+  // The calibration curve: reported fan speed -> volumetric flow, m³/h.
+  void set_airflow_curve(const std::vector<AirflowPoint> &curve) {
+    this->airflow_curve_ = prepare_airflow_curve(curve);
+  }
 
   // Runtime control (callable from lambdas); each call sends a SET packet
   void set_vertical_airflow(AirflowVerticalDirection dir);
@@ -212,6 +220,12 @@ class TclAcClimate : public climate::Climate, public uart::UARTDevice, public Co
   sensor::Sensor *voltage_sensor_{nullptr};
   sensor::Sensor *energy_sensor_{nullptr};
   sensor::Sensor *active_power_sensor_{nullptr};
+  sensor::Sensor *supply_temperature_sensor_{nullptr};
+  sensor::Sensor *airflow_sensor_{nullptr};
+  sensor::Sensor *thermal_power_sensor_{nullptr};
+
+  // Airflow calibration.
+  std::vector<AirflowPoint> airflow_curve_;
 
   // Last accepted 0x0A reading and the rules that guard what may be published.
   EnergyState energy_state_{};

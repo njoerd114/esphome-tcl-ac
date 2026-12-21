@@ -27,6 +27,11 @@ jobs:
           c++ -std=c++11 -Wall -o energy_test tests/test_energy_decode.cpp
           ./energy_test
 
+      - name: Unit test the thermal math
+        run: |
+          c++ -std=c++11 -Wall -Wextra -o thermal_test tests/test_thermal.cpp
+          ./thermal_test
+
       - name: Install ESPHome
         run: |
           pip install esphome
